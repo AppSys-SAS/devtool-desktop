@@ -30,7 +30,7 @@ nsis:
 linux:
   icon: build/icon.png
   category: Development
-  maintainer: AppSys
+  maintainer: AppSys <contact@appsys.digital>
   synopsis: Every running devtool in one window
   target:
     - target: AppImage

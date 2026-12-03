@@ -1,0 +1,286 @@
+import { type Session, WebContentsView } from 'electron'
+import { originOf } from './policy'
+import { guardDevtoolContents } from './security'
+
+/** Whether the page of a devtool view is shown. */
+export type PageState = 'loading' | 'loaded' | 'failed'
+
+/** Error code of a load replaced by another one, which is not a failure. */
+const ABORTED = -3
+
+/** Error code of a host name that does not resolve. */
+const NAME_NOT_RESOLVED = -105
+
+/**
+ * Explains why the page of a devtool could not be loaded.
+ * @param url The address loaded.
+ * @param code The network error code, as Chromium numbers it.
+ * @param description The name of the error, such as `ERR_CERT_AUTHORITY_INVALID`.
+ * @returns The explanation.
+ */
+export function loadErrorMessage (url: string, code: number, description: string): string {
+  const host = URL.canParse(url) ? new URL(url).host : url
+  if (code <= -200 && code > -300) {
+    return `The certificate of ${host} is not valid for this computer (${description}).`
+  }
+  if (code === NAME_NOT_RESOLVED) {
+    return `${host} does not resolve to an address on this computer (${description}).`
+  }
+  return `${url} could not be loaded (${description}).`
+}
+
+/** First wait before a failed page is opened again, doubled at each failure in a row. */
+const RETRY_FIRST_MS = 5000
+
+/** Longest wait before a failed page is opened again. */
+const RETRY_MAX_MS = 60_000
+
+/** The addresses of a devtool. */
+export interface InterfaceAddresses {
+  /** The address opened first: the public address of the devtool's host, or the same as `local`. */
+  ui: string
+  /** The address on this machine, opened when the first one fails. */
+  local: string
+  /** The address of its server, whose origin is a devtool origin as well. */
+  server: string
+}
+
+/**
+ * The page of one devtool, kept alive while its tab exists. It opens the public address of the interface first, and
+ * its address on this machine when the main frame fails to load the public one before showing a page, until the next
+ * load.
+ */
+export class DevtoolView {
+  readonly view: WebContentsView
+
+  private _addresses: InterfaceAddresses = { ui: '', local: '', server: '' }
+
+  private _target: 'ui' | 'local' = 'ui'
+
+  private _attempt = 0
+
+  /** The attempt whose main frame last committed a page that is not an error page. */
+  private _committed = 0
+
+  /** The attempt whose main frame last failed. */
+  private _failed = 0
+
+  /** Where the main frame was redirected outside the devtool during the current attempt, before showing a page. */
+  private _leaving: string | null = null
+
+  private _state: PageState = 'loading'
+
+  private _error: string | null = null
+
+  private _fallback: string | null = null
+
+  /** Failures in a row since the page last loaded or was opened on purpose. */
+  private _retries = 0
+
+  /** When the failed page may be opened again, epoch milliseconds. */
+  private _retryAt = 0
+
+  private readonly _onState: () => void
+
+  /**
+   * Creates the view of a devtool, with no preload and no Node.js, in the session of the devtool pages.
+   * @param session The session of the devtool pages.
+   * @param background The color shown before the page paints.
+   * @param onState Called when the page state changes.
+   */
+  constructor (session: Session, background: string, onState: () => void) {
+    this._onState = onState
+    this.view = new WebContentsView({
+      webPreferences: {
+        session,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        spellcheck: false
+      }
+    })
+    this.view.setBackgroundColor(background)
+    this.view.setVisible(false)
+    const contents = this.view.webContents
+    guardDevtoolContents(contents, () => this.origins(), () => this._committed === this._attempt)
+    contents.on('will-redirect', event => {
+      const origin = originOf(event.url)
+      if (event.isMainFrame && this._committed !== this._attempt && (origin === null || !this.origins().has(origin))) {
+        this._leaving = event.url
+      }
+    })
+    contents.on('did-navigate', () => {
+      this._committed = this._attempt
+    })
+    contents.on('did-finish-load', () => {
+      if (this._committed === this._attempt) {
+        this.setState('loaded')
+      }
+    })
+    contents.on('did-stop-loading', () => {
+      if (this._state === 'loading' && this._committed === this._attempt && !contents.isLoadingMainFrame()) {
+        this.setState('loaded')
+      }
+    })
+    contents.on('did-fail-load', (_event, errorCode, description, url, isMainFrame) => {
+      if (isMainFrame && errorCode !== ABORTED) {
+        this.fail(this._attempt, url || this._addresses[this._target], errorCode, description)
+      }
+    })
+    contents.on('render-process-gone', (_event, details) => {
+      const url = this._addresses[this._target]
+      this.fail(this._attempt, url, 0, details.reason, `The page of ${url} stopped (${details.reason}).`)
+    })
+  }
+
+  /**
+   * Gives the addresses the view opens.
+   * @returns The addresses last loaded.
+   */
+  get addresses (): InterfaceAddresses {
+    return this._addresses
+  }
+
+  /**
+   * Tells why the public address failed while the view shows the address on this machine instead.
+   * @returns The explanation, null when the view shows the public address.
+   */
+  get fallback (): string | null {
+    return this._fallback
+  }
+
+  /**
+   * Tells whether the page is loading, loaded or failed.
+   * @returns The page state.
+   */
+  get state (): PageState {
+    return this._state
+  }
+
+  /**
+   * Tells why the page last failed to load, until it loads.
+   * @returns The explanation, null when the last load did not fail.
+   */
+  get error (): string | null {
+    return this._error
+  }
+
+  /**
+   * Opens the interface of a devtool: its public address, then its address on this machine if that one fails.
+   * @param addresses The addresses of the devtool.
+   */
+  load (addresses: InterfaceAddresses): void {
+    if (addresses.ui !== this._addresses.ui || addresses.local !== this._addresses.local) {
+      this._error = null
+    }
+    this._addresses = { ...addresses }
+    this._retries = 0
+    this._retryAt = 0
+    this.start()
+  }
+
+  /**
+   * Opens the interface again, from its public address.
+   */
+  reload (): void {
+    this.load(this._addresses)
+  }
+
+  /**
+   * Opens a failed page again once its wait is over, the wait doubling at each failure in a row up to a minute.
+   * @param now The time, epoch milliseconds.
+   */
+  retry (now: number = Date.now()): void {
+    if (this._state === 'failed' && now >= this._retryAt) {
+      this.start()
+    }
+  }
+
+  /**
+   * Gives the origins of the devtool, where its page may navigate.
+   * @returns The origins of its addresses.
+   */
+  private origins (): Set<string> {
+    const { ui, local, server } = this._addresses
+    return new Set([originOf(ui), originOf(local), originOf(server)].filter(origin => origin !== null))
+  }
+
+  /**
+   * Opens the public address of the interface.
+   */
+  private start (): void {
+    this._fallback = null
+    this.open('ui')
+  }
+
+  /**
+   * Opens one of the addresses of the interface.
+   * @param target Which address.
+   */
+  private open (target: 'ui' | 'local'): void {
+    const attempt = ++this._attempt
+    const url = this._addresses[target]
+    this._target = target
+    this._leaving = null
+    this.setState('loading')
+    this.view.webContents.loadURL(url).catch((error: { errno?: number, code?: string }) => {
+      if (error.errno !== ABORTED) {
+        this.fail(attempt, url, error.errno ?? 0, error.code ?? 'ERR_FAILED')
+      }
+    })
+  }
+
+  /**
+   * Handles a main frame that failed to load: the address on this machine is opened when the public address failed
+   * before showing a page, else the page is failed, the error page it shows never counting as loaded, and opened again
+   * later. A failure of an earlier attempt, or reported twice, is ignored.
+   * @param attempt The attempt that failed.
+   * @param url The address that failed.
+   * @param code The network error code.
+   * @param description The name of the error.
+   * @param explanation Why it failed, when the error code does not tell.
+   */
+  private fail (attempt: number, url: string, code: number, description: string, explanation?: string): void {
+    if (attempt !== this._attempt || this._failed === attempt) {
+      return
+    }
+    const shown = this._committed === attempt
+    this._failed = attempt
+    this._committed = 0
+    const message = explanation ?? (this._leaving ? `${url} redirects to ${originOf(this._leaving) ?? this._leaving}, outside the devtool.` : loadErrorMessage(url, code, description))
+    if (this._target === 'ui' && !shown && this._addresses.local !== this._addresses.ui) {
+      this._fallback = message
+      this.open('local')
+      return
+    }
+    this._error = this._fallback ? `${this._fallback} ${message}` : message
+    this._retries++
+    this._retryAt = Date.now() + Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (this._retries - 1))
+    this.setState('failed')
+  }
+
+  /**
+   * Closes the page for good.
+   */
+  destroy (): void {
+    if (!this.view.webContents.isDestroyed()) {
+      this.view.webContents.close()
+    }
+  }
+
+  /**
+   * Changes the page state, telling the owner.
+   * @param state The new state.
+   */
+  private setState (state: PageState): void {
+    if (state === 'loaded') {
+      this._error = null
+      this._retries = 0
+    }
+    if (this._state !== state) {
+      this._state = state
+      this._onState()
+    }
+  }
+}

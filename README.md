@@ -115,7 +115,9 @@ nushell, is replaced by `/bin/sh`, as it may not run a command as a login shell 
 (`.zprofile`, `.bash_profile`, `.profile`), not the files of interactive shells (`.zshrc`, `.bashrc`): tools set up
 only there, such as some `fnm` or `nvm` setups, must also be on the `PATH` of the login profile. The command goes to
 the folder, sets `env`, and runs through `fnm exec --using=<file>` when the folder has a `.node-version` or `.nvmrc`
-and `fnm` is installed.
+and `fnm` is installed. It starts from the environment of a terminal: when the application runs from an AppImage, the
+variables of the AppImage and the folders of the image it adds to `PATH`, `LD_LIBRARY_PATH`, `XDG_DATA_DIRS` and
+`GSETTINGS_SCHEMA_DIR` are left out, so that your tools load the libraries of your system.
 
 The command runs in its own session and process group, its input closed, its output written to
 `<state folder>/<key>.log` (emptied at each start, never rotated, readable by you only). Before the login shell starts,
@@ -156,7 +158,16 @@ files are in the state folder of the distribution (`~/.local/state/appsys/devtoo
 - Every page runs sandboxed, with context isolation and without Node.js. The devtool pages have no preload at all;
   the window's own interface has a preload exposing a narrow API.
 - A link or a navigation of a devtool page to another origin than the devtool's (those of its public address and of
-  its address on this machine) opens in your browser (http, https and mailto only); any other kind of link, such as an editor's own scheme, is refused. A window a devtool opens empty
+  its address on this machine) opens in your browser for http, https and mailto. A link of another application, such
+  as `vscode://` or `jetbrains://`, from the page, one of its frames or a popup, opens once you agree, as a browser
+  asks: the question names the devtool, tells a link of an embedded site apart, and shows the whole link, a link
+  longer than 2000 characters being dropped. After Cancel, the same devtool asks nothing for a minute. For a link the
+  devtool page opens itself, "Always open" remembers its scheme for that devtool only, in `allowedLinks` of
+  `window.json` in the state folder; remove it there, the application closed, to be asked again. Links of embedded
+  sites and popups are never remembered.
+  Links to files, drive letters, scripts, the browser itself and handlers known to run code or open remote documents
+  (`file:`, `javascript:`, `data:`, `ms-msdt:`, `search-ms:`, `ms-word:` and the other Office schemes, `shell:`...)
+  are always refused. A window a devtool opens empty
   and sends somewhere later, as for a sign-in, opens in your browser as well; such a window stays hidden, navigates
   nowhere itself and closes after a minute, one at a time. A page hands at most 5 links to the system in 10 seconds. Frames inside a devtool page may show other sites, as the
   integrations of a devtool do.

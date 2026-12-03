@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { type DevtoolInstance, INSTANCE_FILE, parseInstance } from './instances'
 import { groupsScript, signalScript, wslInstancesScript } from './launchers/scripts'
-import { runProcess } from './process'
+import { hostEnvironment, runProcess } from './process'
 import type { WslClient } from './wsl'
 
 /** Id of this machine as a host. */
@@ -166,7 +166,7 @@ export function parseListedLine (line: string): ListedInstance | null {
  * @param env The environment of the shell.
  * @returns The group of each process whose group is known, none on Windows.
  */
-export async function readGroups (pids: readonly number[], env: NodeJS.ProcessEnv = process.env): Promise<Map<number, number>> {
+export async function readGroups (pids: readonly number[], env: NodeJS.ProcessEnv = hostEnvironment(process.env)): Promise<Map<number, number>> {
   if (!pids.length || process.platform === 'win32') {
     return new Map()
   }

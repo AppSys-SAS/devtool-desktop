@@ -1,4 +1,5 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process'
+import path from 'node:path'
 import type { Readable } from 'node:stream'
 
 /** How to run a short command. */
@@ -22,6 +23,41 @@ export interface RunResult {
 }
 
 const DEFAULT_MAX_BYTES = 4 * 1024 * 1024
+
+/** Variables the AppImage runtime sets to describe the application. */
+const APPIMAGE_VARIABLES = ['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD']
+
+/** Search paths the AppRun of an AppImage puts folders of the image in. */
+const APPIMAGE_SEARCH_PATHS = ['PATH', 'LD_LIBRARY_PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR']
+
+/**
+ * Gives the environment of a terminal from that of the application: without the variables of the AppImage the
+ * application may run from, nor the folders of the image in the search paths, a search path left empty being removed.
+ * @param env The environment of the application.
+ * @returns The environment.
+ */
+export function hostEnvironment (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const image = env.APPDIR?.replace(/\/+$/, '')
+  const result = { ...env }
+  for (const key of APPIMAGE_VARIABLES) {
+    delete result[key]
+  }
+  if (!image || !path.isAbsolute(image)) {
+    return result
+  }
+  for (const key of APPIMAGE_SEARCH_PATHS) {
+    const kept = result[key]?.split(':').filter(entry => {
+      const folder = entry.replace(/\/+$/, '')
+      return folder !== image && !folder.startsWith(`${image}/`)
+    })
+    if (kept?.some(Boolean)) {
+      result[key] = kept.join(':')
+    } else {
+      delete result[key]
+    }
+  }
+  return result
+}
 
 /**
  * Runs a command to completion, never throwing, with stdin closed and a hidden window on Windows.

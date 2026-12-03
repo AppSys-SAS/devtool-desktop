@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { runProcess } from '../process'
+import { hostEnvironment, runProcess } from '../process'
 import type { WslClient } from '../wsl'
 import type { LauncherConfig } from './config'
 import { type LogFollower, type LogListener, followFile, followProcess } from './logs'
@@ -23,9 +23,6 @@ const STATUS_TIMEOUT_MS = 10_000
 
 /** Login shells known to run `-l -c 'exec /bin/sh -c "$VARIABLE"'`; any other one is replaced by `/bin/sh`. */
 const SUPPORTED_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'fish'])
-
-/** Variables describing how the application itself runs, not passed to launched commands. */
-const APPLICATION_VARIABLES = new Set(['APPIMAGE', 'APPDIR', 'ARGV0', 'OWD'])
 
 /** Longest wait, after a start, for the command to record its process group. */
 const START_WAIT_MS = 20_000
@@ -218,13 +215,13 @@ async function waitForGroup (runtime: LauncherRuntime, slug: string, ended: () =
 }
 
 /**
- * Gives the environment a launched command starts from: that of the application without the variables of Electron,
- * Chromium and the AppImage runtime.
- * @param env The environment of the application.
+ * Gives the environment a launched command starts from: that of a terminal without the variables of Electron and
+ * Chromium.
+ * @param env The environment of a terminal.
  * @returns The environment.
  */
 function commandEnvironment (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(ELECTRON_|CHROME_)/.test(key) && !APPLICATION_VARIABLES.has(key)))
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^(ELECTRON_|CHROME_)/.test(key)))
 }
 
 /** Runs launchers on this machine, macOS or Linux, each in its own process group. */
@@ -238,7 +235,7 @@ export class LocalRuntime implements LauncherRuntime {
   private readonly _timing: RuntimeTiming
 
   /**
-   * Runs launchers with their files in a folder.
+   * Runs launchers with their files in a folder, every command in the environment of a terminal.
    * @param stateFolder The folder of the logs and pid files.
    * @param env The environment of the application.
    * @param home The home folder, where login shells start.
@@ -246,7 +243,7 @@ export class LocalRuntime implements LauncherRuntime {
    */
   constructor (stateFolder: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir(), timing: RuntimeTiming = DEFAULT_TIMING) {
     this._stateFolder = stateFolder
-    this._env = env
+    this._env = hostEnvironment(env)
     this._home = home
     this._timing = timing
   }

@@ -73,6 +73,29 @@ describe.runIf(POSIX)('LocalRuntime', () => {
     expect((await runtime.status(['demo']))?.get('demo')?.running).toBe(false)
   })
 
+  it('starts the command in the environment of a terminal when the application runs from an AppImage', async () => {
+    const image = path.join(folders.root, '.mount_devtool')
+    const seen = path.join(folders.root, 'seen')
+    const appImage = new LocalRuntime(folders.state, {
+      ...env,
+      APPDIR: image,
+      APPIMAGE: path.join(folders.root, 'devtool.AppImage'),
+      PATH: `${image}:${image}/usr/sbin:${env.PATH ?? ''}`,
+      LD_LIBRARY_PATH: `${image}/usr/lib`,
+      XDG_DATA_DIRS: `${image}/usr/share/:/usr/share/gnome:/usr/local/share/:/usr/share/`
+    }, folders.home, { graceMs: 1500, pollMs: 100 })
+    await appImage.start(launcher({
+      folder: folders.root,
+      command: ['/bin/sh', '-c', 'printf "%s|%s|%s|%s" "$PATH" "${LD_LIBRARY_PATH-unset}" "$XDG_DATA_DIRS" "${APPDIR-unset}" > "$0.tmp"; mv "$0.tmp" "$0"; sleep 30', seen]
+    }))
+    groups.push(Number(pidFile()?.[0]))
+    await waitUntil(() => existsSync(seen))
+    const [searchPath, ...others] = readFileSync(seen, 'utf8').split('|')
+    expect(searchPath?.split(':')).toContain(folders.bin)
+    expect(searchPath?.split(':').filter(folder => folder.startsWith(image))).toEqual([])
+    expect(others).toEqual(['unset', '/usr/share/gnome:/usr/local/share/:/usr/share/', 'unset'])
+  })
+
   it('kills a group that ignores SIGINT once the grace period is over', async () => {
     await runtime.start(launcher({ folder: folders.root, env: { FAKE_IGNORE_INT: '1' } }))
     const group = Number(pidFile()?.[0])

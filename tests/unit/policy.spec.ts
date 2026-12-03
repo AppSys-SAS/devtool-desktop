@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { isExternalAllowed, isPermissionGranted, originOf, rateLimit } from '../../src/main/policy'
+import { externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit } from '../../src/main/policy'
+
+describe('externalHandling', () => {
+  it('opens web and mail links, asks for links of other applications, refuses the others', () => {
+    expect(externalHandling('https://example.com/a')).toBe('open')
+    expect(externalHandling('MAILTO:someone@example.com')).toBe('open')
+    for (const url of ['vscode://file/x', 'jetbrains://idea/navigate?x=1', 'slack://open', 'zoommtg:join?x', 'x-custom.app+1:go']) {
+      expect(externalHandling(url)).toBe('ask')
+    }
+    for (const url of ['file:///etc/passwd', ['javascript', 'alert(1)'].join(':'), 'data:text/html,x', 'blob:https://a/b', 'about:blank', 'view-source:https://a', 'chrome://settings', 'ms-msdt:/id x', 'search-ms:query=x', 'MS-MSDT:x', 'ms-word:ofe|u|https://x/d.docx', 'microsoft-edge:https://x', 'shell:startup', 'C:\\Windows\\System32\\calc.exe', 'c:/x', 'z:foo', 'not a url', '']) {
+      expect(externalHandling(url)).toBe('refuse')
+    }
+  })
+})
 
 describe('isExternalAllowed', () => {
   it('hands http, https and mailto links to the system only', () => {

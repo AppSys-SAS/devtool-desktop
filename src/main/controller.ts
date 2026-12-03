@@ -11,9 +11,15 @@ import { isSameDevtool } from './instances'
 import type { LogFollower } from './launchers/logs'
 import { type LauncherService, carryMatches } from './launchers/service'
 import { type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
-import { originOf } from './policy'
+import { externalHandling, originOf } from './policy'
 import { openExternal } from './security'
 import type { WindowState } from './window-state'
+
+/** Longest link of another application shown to the person, a longer one being dropped. */
+const MAX_APPLICATION_LINK = 2000
+
+/** How long the links of other applications of a devtool are dropped without asking, once the person refused one. */
+const REFUSED_LINK_QUIET_MS = 60_000
 
 /** Everything the controller drives. */
 export interface ControllerParts {
@@ -78,6 +84,12 @@ export class Controller {
 
   private _broadcastQueued = false
 
+  /** Whether a link of another application waits for the answer of the person. */
+  private _askingLink = false
+
+  /** Until when the links of other applications of a devtool the person refused one of are dropped, by devtool key. */
+  private readonly _mutedDevtools = new Map<string, number>()
+
   /**
    * Prepares the controller.
    * @param parts What it drives.
@@ -85,6 +97,62 @@ export class Controller {
   constructor (parts: ControllerParts) {
     this._parts = parts
     this._selected = parts.windowState.data.selected
+  }
+
+  /**
+   * Opens a link of another application a devtool page opens: at once for a scheme the person chose to always open
+   * from the page of that devtool, else once they agree, the question naming the devtool, telling a link of a frame
+   * or a popup apart, and showing the whole link. Only a link the main frame of the page opened itself may be
+   * remembered. One question at a time, a link arriving meanwhile being dropped, as are links too long to show and,
+   * for a while after the person refused one, every link of other applications of the same devtool.
+   * @param url The link.
+   * @param key The key of the devtool whose page opens the link.
+   * @param fromPage Whether the main frame of the page opened the link itself.
+   * @returns Resolves once the link is opened or dropped, never rejecting.
+   */
+  async openApplicationLink (url: string, key: string, fromPage: boolean): Promise<void> {
+    if (externalHandling(url) !== 'ask' || url.length > MAX_APPLICATION_LINK) {
+      return
+    }
+    const scheme = new URL(url).protocol.slice(0, -1).toLowerCase()
+    const { window, windowState, discovery } = this._parts
+    const remembered = fromPage && windowState.data.allowedLinks.some(link => link.devtool === key && link.scheme === scheme)
+    if (!remembered) {
+      const now = Date.now()
+      for (const [muted, until] of this._mutedDevtools) {
+        if (until <= now) {
+          this._mutedDevtools.delete(muted)
+        }
+      }
+      if (this._askingLink || this._mutedDevtools.has(key)) {
+        return
+      }
+      this._askingLink = true
+      try {
+        const name = discovery.get(key)?.instance.displayName ?? 'A devtool'
+        const answer = await dialog.showMessageBox(window.window, {
+          type: 'question',
+          message: `${fromPage ? name : `A site shown in ${name}`} wants to open a ${scheme}: link with another application. Open it?`,
+          detail: url,
+          buttons: ['Open', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+          ...(fromPage ? { checkboxLabel: `Always open ${scheme}: links of ${name}` } : {})
+        })
+        if (answer.response !== 0) {
+          this._mutedDevtools.set(key, Date.now() + REFUSED_LINK_QUIET_MS)
+          return
+        }
+        if (fromPage && answer.checkboxChecked) {
+          windowState.update({ allowedLinks: [...windowState.data.allowedLinks, { devtool: key, scheme }] })
+        }
+      } catch {
+        return
+      } finally {
+        this._askingLink = false
+      }
+    }
+    await shell.openExternal(url).catch(() => {})
   }
 
   /**
@@ -213,7 +281,9 @@ export class Controller {
     for (const devtool of devtools) {
       const known = this._views.get(devtool.key)
       if (!known) {
-        const view = new DevtoolView(this._parts.session, themeColors().background, () => this.sync())
+        const view = new DevtoolView(this._parts.session, themeColors().background, () => this.sync(), (url, fromPage) => {
+          void this.openApplicationLink(url, devtool.key, fromPage)
+        })
         window.addDevtoolView(view.view)
         view.load(addressesOf(devtool))
         this._views.set(devtool.key, { view, generation: devtool.generation })

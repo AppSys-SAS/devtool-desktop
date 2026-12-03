@@ -87,8 +87,10 @@ export class DevtoolView {
    * @param session The session of the devtool pages.
    * @param background The color shown before the page paints.
    * @param onState Called when the page state changes.
+   * @param openApplicationLink Opens a link of another application the page opens once the person agrees, told whether
+   * the main frame of the page opened it itself.
    */
-  constructor (session: Session, background: string, onState: () => void) {
+  constructor (session: Session, background: string, onState: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
     this._onState = onState
     this.view = new WebContentsView({
       webPreferences: {
@@ -103,7 +105,7 @@ export class DevtoolView {
     this.view.setBackgroundColor(background)
     this.view.setVisible(false)
     const contents = this.view.webContents
-    guardDevtoolContents(contents, () => this.origins(), () => this._committed === this._attempt)
+    guardDevtoolContents(contents, () => this.origins(), openApplicationLink, () => this._committed === this._attempt)
     contents.on('will-redirect', event => {
       const origin = originOf(event.url)
       if (event.isMainFrame && this._committed !== this._attempt && (origin === null || !this.origins().has(origin))) {

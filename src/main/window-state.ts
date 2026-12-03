@@ -8,12 +8,26 @@ const MAX_ORDER = 100
 /** Wait after a change before writing it. */
 const WRITE_DELAY_MS = 500
 
+/** Most links of other applications remembered. */
+const MAX_ALLOWED_LINKS = 200
+
+/** A scheme of links of an application, lower case, without the colon, a drive letter never passing for one. */
+const SCHEME = /^[a-z][a-z0-9+.-]+$/
+
 /** Position and size of the window. */
 export interface Bounds {
   x: number
   y: number
   width: number
   height: number
+}
+
+/** A scheme of links of another application the person chose to always open from the page of a devtool. */
+export interface AllowedLink {
+  /** The key of the devtool. */
+  devtool: string
+  /** The scheme, without the colon. */
+  scheme: string
 }
 
 /** What the window remembers between runs. */
@@ -24,6 +38,27 @@ export interface WindowStateData {
   order: string[]
   /** Key of the last selected tab. */
   selected: string | null
+  /** The links of other applications the person chose to always open, by devtool. */
+  allowedLinks: AllowedLink[]
+}
+
+/**
+ * Keeps the valid links of other applications read from the file, once each.
+ * @param value The value read.
+ * @returns The links.
+ */
+function asAllowedLinks (value: unknown): AllowedLink[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  const links = new Map<string, AllowedLink>()
+  for (const item of value as unknown[]) {
+    const { devtool, scheme } = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
+    if (typeof devtool === 'string' && devtool && typeof scheme === 'string' && SCHEME.test(scheme)) {
+      links.set(JSON.stringify([devtool, scheme]), { devtool, scheme })
+    }
+  }
+  return [...links.values()].slice(-MAX_ALLOWED_LINKS)
 }
 
 /**
@@ -60,7 +95,8 @@ export function parseWindowState (text: string): WindowStateData {
     bounds: asBounds(value.bounds),
     maximized: value.maximized === true,
     order: [...new Set(order)].slice(-MAX_ORDER),
-    selected: typeof value.selected === 'string' ? value.selected : null
+    selected: typeof value.selected === 'string' ? value.selected : null,
+    allowedLinks: asAllowedLinks(value.allowedLinks)
   }
 }
 
@@ -68,7 +104,7 @@ export function parseWindowState (text: string): WindowStateData {
 export class WindowState {
   private readonly _file: string
 
-  private _data: WindowStateData = { bounds: null, maximized: false, order: [], selected: null }
+  private _data: WindowStateData = { bounds: null, maximized: false, order: [], selected: null, allowedLinks: [] }
 
   private _timer: NodeJS.Timeout | null = null
 

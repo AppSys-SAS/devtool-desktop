@@ -178,6 +178,32 @@ export async function recordExternalLinks (application: ElectronApplication): Pr
 }
 
 /**
+ * Replaces `dialog.showMessageBox` in the main process by a recorder giving the answers in turn, then Cancel.
+ * @param application The application.
+ * @param answers The answers, in the order of the questions.
+ */
+export async function answerDialogs (application: ElectronApplication, answers: { response: number, checkboxChecked: boolean }[]): Promise<void> {
+  await application.evaluate(({ dialog }, given) => {
+    const asked: { message: string, checkbox: string | null }[] = []
+    Object.assign(globalThis, { asked })
+    dialog.showMessageBox = async (...args: unknown[]) => {
+      const options = args[args.length - 1] as { message: string, checkboxLabel?: string }
+      asked.push({ message: options.message, checkbox: options.checkboxLabel ?? null })
+      return given[asked.length - 1] ?? { response: 1, checkboxChecked: false }
+    }
+  }, answers)
+}
+
+/**
+ * Lists the questions the application asked.
+ * @param application The application.
+ * @returns The message of each question and the label of its checkbox, null without one.
+ */
+export async function askedDialogs (application: ElectronApplication): Promise<{ message: string, checkbox: string | null }[]> {
+  return application.evaluate(() => (globalThis as unknown as { asked: { message: string, checkbox: string | null }[] }).asked)
+}
+
+/**
  * Lists the links handed to the system.
  * @param application The application.
  * @returns The links.

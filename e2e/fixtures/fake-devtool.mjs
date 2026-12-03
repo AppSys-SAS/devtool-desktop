@@ -49,6 +49,9 @@ function page () {
 <a id="empty" href="/empty">no content</a>
 <button id="local" onclick="location.href = '/other'">local page</button>
 <button id="blanks" onclick="window.open('', '_blank'); window.open('', '_blank'); window.open('', '_blank')">blank windows</button>
+<a id="app-link" href="devtool-probe://open?item=1">application link</a>
+<a id="other-app-link" href="other-probe://open">other application link</a>
+<a id="file-link" href="file:///etc/hosts">file link</a>
 <script>setTimeout(() => { history.pushState({}, '', location.pathname); const frame = document.createElement('iframe'); frame.src = '/frame'; document.body.append(frame) }, 300)</script>
 </body></html>`
 }
@@ -71,7 +74,7 @@ function handle (request, response) {
     response.end()
   } else if (url === '/frame') {
     response.writeHead(200, { 'content-type': 'text/html' })
-    response.end('<!doctype html><p>frame</p>')
+    response.end('<!doctype html><p>frame</p><a id="frame-app-link" href="other-probe://from-frame">application link</a>')
   } else if (url === '/app-icon') {
     response.writeHead(200, { 'content-type': 'image/svg+xml' })
     response.end(icon)

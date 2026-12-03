@@ -1,5 +1,5 @@
 import { type BrowserWindow, type Session, type WebContents, shell } from 'electron'
-import { isExternalAllowed, isPermissionGranted, originOf, rateLimit } from './policy'
+import { externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit } from './policy'
 
 /** Longest life of a blank window opened by a devtool before it is sent somewhere. */
 const BLANK_WINDOW_MS = 60_000
@@ -107,23 +107,34 @@ function forwardBlankWindow (window: BrowserWindow, open: (url: string) => void)
 
 /**
  * Keeps a devtool page on its devtool: links and navigations of the page to another origin open in the system, at
- * most a few in a row, a blank window the devtool fills later is forwarded the same way, one at a time, and webviews
+ * most a few in a row, links of other applications, from the page, its frames or its popups, through
+ * `openApplicationLink`, a blank window the devtool fills later is forwarded the same way, one at a time, and webviews
  * are refused. Frames of the page may show other sites, as the integrations of a devtool do.
  * @param contents The devtool page.
  * @param devtoolOrigins Gives the origins of the devtool: those of its interface addresses and of its server.
+ * @param openApplicationLink Opens a link of another application once the person agrees, told whether the main frame
+ * of the page opened it itself.
  * @param pageShown Tells whether the page shows a devtool page; until then, a navigation to another origin, such as a
  * redirect of the interface address, is refused without being handed to the system.
  */
-export function guardDevtoolContents (contents: WebContents, devtoolOrigins: () => ReadonlySet<string>, pageShown: () => boolean = () => true): void {
+export function guardDevtoolContents (contents: WebContents, devtoolOrigins: () => ReadonlySet<string>, openApplicationLink: (url: string, fromPage: boolean) => void, pageShown: () => boolean = () => true): void {
   let blank: BrowserWindow | null = null
   const allowed = rateLimit(EXTERNAL_LINKS_MAX, EXTERNAL_LINKS_WINDOW_MS)
   /**
-   * Hands a link to the system, unless the page already handed too many.
+   * Hands a link to the system, or to the person for the link of another application, unless the page already handed
+   * too many.
    * @param url The link.
+   * @param fromPage Whether the main frame of the page opened it itself, rather than a frame or a popup.
    */
-  const open = (url: string): void => {
-    if (isExternalAllowed(url) && allowed()) {
+  const open = (url: string, fromPage = false): void => {
+    const handling = externalHandling(url)
+    if (handling === 'refuse' || !allowed()) {
+      return
+    }
+    if (handling === 'open') {
       openExternal(url)
+    } else {
+      openApplicationLink(url, fromPage)
     }
   }
   contents.setWindowOpenHandler(({ url }) => {
@@ -155,16 +166,22 @@ export function guardDevtoolContents (contents: WebContents, devtoolOrigins: () 
    * Hands a navigation of the page to another origin to the system instead of loading it.
    * @param event The navigation.
    */
-  const keepOnDevtool = (event: Electron.Event<{ url: string, isMainFrame: boolean }>): void => {
+  const keepOnDevtool = (event: Electron.Event<{ url: string, isMainFrame: boolean, initiator?: Electron.WebFrameMain | null }>): void => {
     const origin = originOf(event.url)
     if (event.isMainFrame && (origin === null || !devtoolOrigins().has(origin))) {
       event.preventDefault()
       if (pageShown()) {
-        open(event.url)
+        open(event.url, event.initiator === contents.mainFrame)
       }
     }
   }
   contents.on('will-navigate', keepOnDevtool)
   contents.on('will-redirect', keepOnDevtool)
+  contents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame && externalHandling(event.url) === 'ask') {
+      event.preventDefault()
+      open(event.url)
+    }
+  })
   contents.on('will-attach-webview', event => event.preventDefault())
 }

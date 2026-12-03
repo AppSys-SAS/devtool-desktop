@@ -1,5 +1,49 @@
-/** Protocols handed to the system to open, any other link being refused. */
+/** Protocols handed to the system to open without asking. */
 const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
+
+/** Schemes never handed to the system: files, scripts, the browser itself, and handlers known to run code. */
+const REFUSED_SCHEMES = new Set([
+  'file',
+  'javascript',
+  'vbscript',
+  'data',
+  'blob',
+  'filesystem',
+  'about',
+  'view-source',
+  'chrome',
+  'chrome-extension',
+  'devtools',
+  'ms-msdt',
+  'search-ms',
+  'search',
+  'ms-officecmd',
+  'ms-excel',
+  'ms-word',
+  'ms-powerpoint',
+  'ms-access',
+  'ms-visio',
+  'ms-project',
+  'ms-publisher',
+  'ms-spd',
+  'ms-infopath',
+  'ms-appinstaller',
+  'microsoft-edge',
+  'hcp',
+  'its',
+  'ms-its',
+  'mk',
+  'ms-help',
+  'shell',
+  'jar',
+  'mhtml'
+])
+
+/** A protocol of an application, of two characters at least so that a drive letter (`C:\`) never passes for one. */
+const APPLICATION_PROTOCOL = /^[a-z][a-z0-9+.-]+:$/
+
+/** How a link a page opens leaves the application. */
+export type ExternalHandling = 'open' | 'ask' | 'refuse'
 
 /** Permissions granted to the pages of known devtools, every other permission being refused. */
 const DEVTOOL_PERMISSIONS = new Set(['notifications', 'clipboard-read', 'clipboard-sanitized-write'])
@@ -19,16 +63,31 @@ export function originOf (url: string): string | null {
 }
 
 /**
- * Tells whether a link may be handed to the system.
+ * Tells how a link leaves the application: web and mail links open, links of other applications open once the person
+ * agrees, links to files, scripts, the browser itself or handlers known to run code never.
+ * @param url The link.
+ * @returns How the link is handled.
+ */
+export function externalHandling (url: string): ExternalHandling {
+  let protocol: string
+  try {
+    protocol = new URL(url).protocol.toLowerCase()
+  } catch {
+    return 'refuse'
+  }
+  if (EXTERNAL_PROTOCOLS.has(protocol)) {
+    return 'open'
+  }
+  return REFUSED_SCHEMES.has(protocol.slice(0, -1)) || !APPLICATION_PROTOCOL.test(protocol) ? 'refuse' : 'ask'
+}
+
+/**
+ * Tells whether a link may be handed to the system without asking.
  * @param url The link.
  * @returns True for http, https and mailto links.
  */
 export function isExternalAllowed (url: string): boolean {
-  try {
-    return EXTERNAL_PROTOCOLS.has(new URL(url).protocol)
-  } catch {
-    return false
-  }
+  return externalHandling(url) === 'open'
 }
 
 /**

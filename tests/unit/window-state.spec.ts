@@ -6,19 +6,23 @@ import { type TempFolders, tempFolders } from './helpers'
 
 describe('parseWindowState', () => {
   it('keeps the valid parts of the file', () => {
-    expect(parseWindowState(JSON.stringify({ bounds: { x: 10, y: 20, width: 900, height: 600 }, maximized: true, order: ['a', 'b', 'a', 3], selected: 'b' }))).toEqual({
+    const vscode = { devtool: 'local|acme|6730', scheme: 'vscode' }
+    expect(parseWindowState(JSON.stringify({ bounds: { x: 10, y: 20, width: 900, height: 600 }, maximized: true, order: ['a', 'b', 'a', 3], selected: 'b', allowedLinks: [vscode, vscode, { devtool: 'local|acme|6730', scheme: 'jetbrains' }] }))).toEqual({
       bounds: { x: 10, y: 20, width: 900, height: 600 },
       maximized: true,
       order: ['a', 'b'],
-      selected: 'b'
+      selected: 'b',
+      allowedLinks: [vscode, { devtool: 'local|acme|6730', scheme: 'jetbrains' }]
     })
   })
 
   it('gives the default state for a broken or hostile file', () => {
-    const empty = { bounds: null, maximized: false, order: [], selected: null }
+    const empty = { bounds: null, maximized: false, order: [], selected: null, allowedLinks: [] }
     expect(parseWindowState('{')).toEqual(empty)
     expect(parseWindowState('[]')).toEqual(empty)
-    expect(parseWindowState(JSON.stringify({ bounds: { x: 'a', y: 0, width: 10, height: 10 }, order: 'a', selected: 4 }))).toEqual(empty)
+    expect(parseWindowState(JSON.stringify({ bounds: { x: 'a', y: 0, width: 10, height: 10 }, order: 'a', selected: 4, allowedLinks: 'vscode' }))).toEqual(empty)
+    const schemes = ['VSCode', 'file:', 'x y', 3, '', 'c'].map(scheme => ({ devtool: 'local|acme|6730', scheme }))
+    expect(parseWindowState(JSON.stringify({ allowedLinks: [...schemes, { devtool: '', scheme: 'vscode' }, { scheme: 'vscode' }, 'vscode', null] })).allowedLinks).toEqual([])
   })
 })
 

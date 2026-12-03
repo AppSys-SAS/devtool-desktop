@@ -39,7 +39,7 @@ function onContextMenu (event: MouseEvent): void {
     type="button"
     role="tab"
     class="no-drag group flex h-7 max-w-56 min-w-0 shrink cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    :class="selected ? 'bg-card text-foreground shadow-sm ring-1 ring-border dark:bg-accent' : 'text-muted-foreground hover:bg-accent hover:text-foreground'"
+    :class="selected ? 'bg-tab-active text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:bg-accent hover:text-foreground'"
     :aria-selected="selected"
     :title="tooltip"
     :data-tab="tab.key"

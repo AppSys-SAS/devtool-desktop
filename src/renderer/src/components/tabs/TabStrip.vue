@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Settings } from '@lucide/vue'
 import { computed } from 'vue'
-import type { TabState, TitleBarLayout } from '../../../../shared/api'
+import type { ChromeColors, TabState, TitleBarLayout } from '../../../../shared/api'
 import TabItem from './TabItem.vue'
 
 const props = defineProps<{
@@ -9,6 +9,7 @@ const props = defineProps<{
   selected: string | null
   titleBar: TitleBarLayout
   settingsOpen: boolean
+  chrome: ChromeColors | null
 }>()
 
 const emit = defineEmits<{
@@ -24,12 +25,29 @@ const padding = computed(() => ({
   paddingLeft: `${props.titleBar.insetLeft || 8}px`,
   paddingRight: `${props.titleBar.insetRight + 6}px`
 }))
+
+const colors = computed(() => {
+  const chrome = props.chrome
+  return chrome
+    ? {
+        '--strip': chrome.background,
+        '--foreground': chrome.foreground,
+        '--muted-foreground': chrome.mutedForeground,
+        '--accent': chrome.hover,
+        '--muted': chrome.border,
+        '--tab-active': chrome.selected,
+        '--border': chrome.border,
+        '--dot-ring': chrome.border,
+        '--ring': chrome.ring
+      }
+    : {}
+})
 </script>
 
 <template>
   <header
-    class="drag flex shrink-0 items-center gap-1 border-b border-border bg-strip"
-    :style="padding"
+    class="drag flex shrink-0 items-center gap-1 border-b border-border bg-strip text-foreground transition-colors"
+    :style="[padding, colors]"
   >
     <nav
       class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"

@@ -1,10 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { type ElectronApplication, expect, test } from '@playwright/test'
-import { type FakeDevtool, type Sandbox, appPage, assertPortsFree, createSandbox, isViewShown, launchApp, startFakeDevtool, waitFor } from '../helpers'
+import { type FakeDevtool, type Sandbox, appPage, assertPortsFree, computedColor, createSandbox, isViewShown, launchApp, startFakeDevtool, stripBackground, tabStrip, waitFor } from '../helpers'
 
 const OUTPUT = process.env.SCREENSHOTS_DIR ?? path.join(import.meta.dirname, '..', '..', 'test-results', 'screenshots')
-const PORTS = [17451, 17452]
+const PORTS = [17451, 17452, 17453, 17454, 17455]
 
 let sandbox: Sandbox
 let app: ElectronApplication | null = null
@@ -118,5 +118,27 @@ test('captures every screen in light and dark', async () => {
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(electronApp, theme)
     await capture(electronApp, `${theme}-tabs`)
+  }
+
+  const tinted = [
+    { port: PORTS[2]!, name: 'slate', displayName: 'Slate Devtool', color: '#1e293b', capture: 'dark-devtool' },
+    { port: PORTS[3]!, name: 'sand', displayName: 'Sand Devtool', color: '#f5f0e6', capture: 'light-devtool' },
+    { port: PORTS[4]!, name: 'ocean', displayName: 'Ocean Devtool', color: '#3b82f6', capture: 'mid-devtool' }
+  ]
+  for (const devtool of tinted) {
+    fakes.push(await startFakeDevtool(sandbox, devtool.port, devtool.name, devtool.displayName, undefined, { color: devtool.color }))
+  }
+  await expect(page.getByRole('tab')).toHaveCount(5, { timeout: 15_000 })
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(electronApp, theme)
+    for (const devtool of tinted) {
+      await page.getByRole('tab').filter({ hasText: devtool.displayName }).click()
+      await waitFor(() => isViewShown(electronApp, devtool.port), 10_000, `${devtool.name} view shown`)
+      await expect.poll(() => stripBackground(page)).toBe(computedColor(devtool.color))
+      await capture(electronApp, `${theme}-tabs-${devtool.capture}`)
+      await page.getByRole('tab').filter({ hasText: 'Beta Devtool' }).hover()
+      await capture(electronApp, `${theme}-tabs-${devtool.capture}-hover`)
+      await tabStrip(page).hover({ position: { x: 1150, y: 20 } })
+    }
   }
 })

@@ -55,6 +55,24 @@ export interface TitleBarLayout {
   insetRight: number
 }
 
+/** Colors of the tab strip derived from the theme color of a devtool page, each in the `#rrggbb` form. */
+export interface ChromeColors {
+  /** Background of the strip: the theme color itself. */
+  background: string
+  /** Text and icons. */
+  foreground: string
+  /** Secondary text and icons. */
+  mutedForeground: string
+  /** Surface of a hovered tab or button. */
+  hover: string
+  /** Surface of the selected tab. */
+  selected: string
+  /** Borders, and the surface of badges. */
+  border: string
+  /** Focus outlines. */
+  ring: string
+}
+
 /** Everything the window shows. */
 export interface UiState {
   tabs: TabState[]
@@ -64,6 +82,8 @@ export interface UiState {
   /** Number of errors of the configuration file. */
   configErrors: number
   titleBar: TitleBarLayout
+  /** Colors of the tab strip following the devtool page shown, null for the colors of the application. */
+  chrome: ChromeColors | null
 }
 
 /** Ports of a devtool, appended to its command. */

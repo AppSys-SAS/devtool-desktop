@@ -63,6 +63,12 @@ adt:
 Tabs keep the order in which their devtools were first seen. That order, the last selected tab and the window size
 are kept in `<state folder>/window.json`.
 
+While a devtool's page is shown, the tab strip takes the theme color the page declares (`<meta name="theme-color">`,
+the color of the devtool's sidebar), with black or white text, whichever contrasts more, and follows it when the
+palette or the mode of the devtool changes; on Windows and Linux the window buttons take it too. The settings, the logs,
+the page of a devtool that is not loaded, and a devtool that declares no theme color keep the colors of the
+application.
+
 Right-click a tab for its actions: Reload, Open in Browser, Copy URL, Stop, and for a devtool started by a launcher,
 Restart and Logs. Stop goes through the launcher when a launcher started the devtool, else sends SIGINT to the
 devtool's process once its server confirms it is still that process.

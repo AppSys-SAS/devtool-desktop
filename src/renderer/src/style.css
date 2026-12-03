@@ -24,6 +24,8 @@
     --ring: oklch(0.708 0 0);
     --radius: 0.625rem;
     --strip: oklch(0.985 0 0);
+    --tab-active: var(--card);
+    --dot-ring: transparent;
     --terminal: oklch(1 0 0);
 }
 
@@ -48,6 +50,7 @@
         --input: oklch(1 0 0 / 15%);
         --ring: oklch(0.556 0 0);
         --strip: oklch(0.205 0 0);
+        --tab-active: var(--accent);
         --terminal: oklch(0.205 0 0);
     }
 }
@@ -73,6 +76,8 @@
     --color-input: var(--input);
     --color-ring: var(--ring);
     --color-strip: var(--strip);
+    --color-tab-active: var(--tab-active);
+    --color-dot-ring: var(--dot-ring);
     --color-terminal: var(--terminal);
     --radius-sm: calc(var(--radius) - 4px);
     --radius-md: calc(var(--radius) - 2px);

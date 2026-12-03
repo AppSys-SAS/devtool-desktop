@@ -17,7 +17,9 @@ const { values } = parseArgs({
     'local-url': { type: 'string' },
     'ui-port': { type: 'string' },
     'tls-cert': { type: 'string' },
-    'tls-key': { type: 'string' }
+    'tls-key': { type: 'string' },
+    'theme-color': { type: 'string' },
+    'next-theme-color': { type: 'string' }
   },
   allowPositionals: true,
   strict: false
@@ -35,13 +37,34 @@ const localUrl = values['local-url'] ?? `http://127.0.0.1:${port}`
 const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#2563eb"/></svg>'
 
 /**
- * Gives the page of the fake devtool.
+ * Gives the page of the fake devtool. Its script declares the theme color, when given, the way the devtool does: a
+ * meta tag it adds and updates, here to the next color on a click of `#change-theme`, along with the color of its
+ * sidebar.
  * @returns The HTML.
  */
 function page () {
+  const themeColors = JSON.stringify([values['theme-color'] ?? null, values['next-theme-color'] ?? null])
   return `<!doctype html><html><head><meta charset="utf-8"><title>${displayName}</title>
-<style>body{font-family:system-ui;margin:24px;background:#fff;color:#111}@media (prefers-color-scheme:dark){body{background:#111;color:#eee}}</style></head>
-<body><h1 id="name">${displayName}</h1><p>pid <span id="pid">${process.pid}</span></p>
+<style>body{font-family:system-ui;margin:24px 24px 24px 224px;background:#fff;color:#111}@media (prefers-color-scheme:dark){body{background:#111;color:#eee}}
+aside{position:fixed;inset:0 auto 0 0;width:200px;background:var(--sidebar,transparent)}</style>
+<script>
+const themeColors = ${themeColors}
+function setThemeColor (color) {
+  let meta = document.head.querySelector('meta[name="theme-color"]')
+  if (!meta) {
+    meta = document.createElement('meta')
+    meta.name = 'theme-color'
+    document.head.append(meta)
+  }
+  meta.content = color
+  document.documentElement.style.setProperty('--sidebar', color)
+}
+if (themeColors[0]) {
+  setThemeColor(themeColors[0])
+}
+</script></head>
+<body><aside></aside><h1 id="name">${displayName}</h1><p>pid <span id="pid">${process.pid}</span></p>
+<button id="change-theme" onclick="setThemeColor(themeColors[1])">change theme</button>
 <a id="external" href="https://example.com/external" target="_blank">external link</a>
 <a id="navigate" href="https://example.org/navigate">same tab</a>
 <button id="login" onclick="const w = window.open('', '_blank'); setTimeout(() => { w.location.href = 'https://example.net/login' }, 100)">login</button>

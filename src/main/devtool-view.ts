@@ -1,4 +1,5 @@
 import { type Session, WebContentsView } from 'electron'
+import { parseThemeColor } from './chrome-colors'
 import { originOf } from './policy'
 import { guardDevtoolContents } from './security'
 
@@ -74,6 +75,8 @@ export class DevtoolView {
 
   private _fallback: string | null = null
 
+  private _themeColor: string | null = null
+
   /** Failures in a row since the page last loaded or was opened on purpose. */
   private _retries = 0
 
@@ -86,7 +89,7 @@ export class DevtoolView {
    * Creates the view of a devtool, with no preload and no Node.js, in the session of the devtool pages.
    * @param session The session of the devtool pages.
    * @param background The color shown before the page paints.
-   * @param onState Called when the page state changes.
+   * @param onState Called when the page state or its theme color changes.
    * @param openApplicationLink Opens a link of another application the page opens once the person agrees, told whether
    * the main frame of the page opened it itself.
    */
@@ -130,6 +133,13 @@ export class DevtoolView {
         this.fail(this._attempt, url || this._addresses[this._target], errorCode, description)
       }
     })
+    contents.on('did-change-theme-color', (_event, color) => {
+      const themeColor = parseThemeColor(color)
+      if (themeColor !== this._themeColor) {
+        this._themeColor = themeColor
+        this._onState()
+      }
+    })
     contents.on('render-process-gone', (_event, details) => {
       const url = this._addresses[this._target]
       this.fail(this._attempt, url, 0, details.reason, `The page of ${url} stopped (${details.reason}).`)
@@ -150,6 +160,15 @@ export class DevtoolView {
    */
   get fallback (): string | null {
     return this._fallback
+  }
+
+  /**
+   * Gives the theme color of the page, as Chromium last reported it: a new document keeps the color of the previous
+   * one until it reports its own.
+   * @returns The `#rrggbb` color, null when the page declares none or a color in another form was reported.
+   */
+  get themeColor (): string | null {
+    return this._themeColor
   }
 
   /**

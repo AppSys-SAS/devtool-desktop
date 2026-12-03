@@ -34,7 +34,7 @@ const color = computed(() => {
 
 <template>
   <span
-    class="inline-block size-2 shrink-0 rounded-full"
+    class="inline-block size-2 shrink-0 rounded-full ring-1 ring-dot-ring"
     :class="color"
     :title="LABELS[status]"
     role="img"

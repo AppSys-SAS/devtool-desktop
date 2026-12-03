@@ -5,7 +5,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type ElectronApplication, type Page, _electron as electron } from '@playwright/test'
+import { type ElectronApplication, type Locator, type Page, _electron as electron } from '@playwright/test'
 
 /** Root of the repository. */
 export const ROOT = path.resolve(import.meta.dirname, '..')
@@ -87,6 +87,14 @@ export interface FakeInterface {
   tls?: { port: number, certificate: Certificate }
 }
 
+/** The theme colors the page of a fake devtool declares. */
+export interface FakeTheme {
+  /** The theme color declared once the page loads. */
+  color: string
+  /** The theme color declared on a click of `#change-theme`. */
+  next?: string
+}
+
 /** A self-signed certificate and its key. */
 export interface Certificate {
   cert: string
@@ -116,13 +124,16 @@ export function createCertificate (folder: string, host: string): Certificate {
  * @param name Its name.
  * @param displayName Its label.
  * @param ui Its interface addresses; by default both are its server, which serves the interface.
+ * @param theme The theme color its page declares, and the one `#change-theme` switches to; none by default.
  * @returns The server, once listed.
  */
-export async function startFakeDevtool (sandbox: Sandbox, port: number, name: string, displayName: string, ui?: FakeInterface): Promise<FakeDevtool> {
+export async function startFakeDevtool (sandbox: Sandbox, port: number, name: string, displayName: string, ui?: FakeInterface, theme?: FakeTheme): Promise<FakeDevtool> {
   const uiArgs = [
     ...(ui ? ['--ui-url', ui.url] : []),
     ...(ui?.localUrl ? ['--local-url', ui.localUrl] : []),
-    ...(ui?.tls ? ['--ui-port', String(ui.tls.port), '--tls-cert', ui.tls.certificate.cert, '--tls-key', ui.tls.certificate.key] : [])
+    ...(ui?.tls ? ['--ui-port', String(ui.tls.port), '--tls-cert', ui.tls.certificate.cert, '--tls-key', ui.tls.certificate.key] : []),
+    ...(theme ? ['--theme-color', theme.color] : []),
+    ...(theme?.next ? ['--next-theme-color', theme.next] : [])
   ]
   const child = spawn(process.execPath, [FAKE_DEVTOOL, '--port', String(port), '--name', name, '--display-name', displayName, ...uiArgs], { env: sandbox.env, stdio: 'ignore' })
   const pid = child.pid!
@@ -230,6 +241,34 @@ export async function appPage (app: ElectronApplication): Promise<Page> {
     }
     await sleep(100)
   }
+}
+
+/**
+ * Writes a `#rrggbb` color the way computed styles give it.
+ * @param color The color.
+ * @returns Its `rgb(r, g, b)` form.
+ */
+export function computedColor (color: string): string {
+  const value = Number.parseInt(color.slice(1), 16)
+  return `rgb(${value >> 16}, ${(value >> 8) & 0xff}, ${value & 0xff})`
+}
+
+/**
+ * Gives the tab strip of the window.
+ * @param page The page of the window's interface.
+ * @returns The strip.
+ */
+export function tabStrip (page: Page): Locator {
+  return page.locator('header').filter({ has: page.getByRole('tablist') })
+}
+
+/**
+ * Reads the computed background of the tab strip.
+ * @param page The page of the window's interface.
+ * @returns The background.
+ */
+export async function stripBackground (page: Page): Promise<string> {
+  return tabStrip(page).evaluate(element => getComputedStyle(element).backgroundColor)
 }
 
 /**

@@ -1,7 +1,8 @@
 import { type IpcMainInvokeEvent, Menu, clipboard, dialog, ipcMain, shell } from 'electron'
-import { CHANNELS, type LauncherDraft, type Panel, type SaveResult, type TabState, type UiState } from '../shared/api'
+import { CHANNELS, type ChromeColors, type LauncherDraft, type Panel, type SaveResult, type TabState, type UiState } from '../shared/api'
 import type { AppWindow } from './app-window'
 import { themeColors } from './app-window'
+import { deriveChromeColors } from './chrome-colors'
 import { asDrafts, contentStamp, draftsOf, ensureConfigFile } from './launchers/config-file'
 import { DevtoolView, type InterfaceAddresses } from './devtool-view'
 import type { Discovery, TrackedDevtool } from './discovery'
@@ -235,8 +236,18 @@ export class Controller {
       panel: this._panel,
       launchers: this._parts.launchers.list(),
       configErrors: this._parts.launchers.config.problems.length,
-      titleBar: this._parts.window.titleBar()
+      titleBar: this._parts.window.titleBar(),
+      chrome: this.chrome()
     }
+  }
+
+  /**
+   * Gives the colors of the tab strip, derived from the theme color of the devtool page shown.
+   * @returns The colors, null when no devtool page is shown or its page has no theme color.
+   */
+  private chrome (): ChromeColors | null {
+    const themeColor = this.shownView()?.themeColor
+    return themeColor ? deriveChromeColors(themeColor) : null
   }
 
   /**
@@ -365,11 +376,19 @@ export class Controller {
   }
 
   /**
+   * Gives the view to show: that of the selected devtool when its page is loaded and no panel is open.
+   * @returns The view, null when the window shows its own interface.
+   */
+  private shownView (): DevtoolView | null {
+    const view = this._selected && !this._panel ? this._views.get(this._selected)?.view : null
+    return view?.state === 'loaded' ? view : null
+  }
+
+  /**
    * Shows the view of the selected devtool when its page is loaded and no panel is open.
    */
   private updateShownView (): void {
-    const view = this._selected && !this._panel ? this._views.get(this._selected)?.view : null
-    this._parts.window.show(view?.state === 'loaded' ? view.view : null)
+    this._parts.window.show(this.shownView()?.view ?? null)
   }
 
   /**
@@ -384,7 +403,8 @@ export class Controller {
   }
 
   /**
-   * Sends the state to the interface once the current changes are done.
+   * Sends the state to the interface, and gives its strip colors to the window buttons, once the current changes are
+   * done.
    */
   private broadcast (): void {
     if (this._broadcastQueued) {
@@ -393,9 +413,12 @@ export class Controller {
     this._broadcastQueued = true
     setImmediate(() => {
       this._broadcastQueued = false
-      const contents = this._parts.window.appView.webContents
+      const { window } = this._parts
+      const contents = window.appView.webContents
       if (!contents.isDestroyed()) {
-        contents.send(CHANNELS.state, this.state())
+        const state = this.state()
+        window.setChrome(state.chrome)
+        contents.send(CHANNELS.state, state)
       }
     })
   }

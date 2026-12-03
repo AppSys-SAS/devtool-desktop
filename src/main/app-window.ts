@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
 import { BaseWindow, type Rectangle, WebContentsView, nativeTheme, screen } from 'electron'
-import type { TitleBarLayout } from '../shared/api'
+import type { ChromeColors, TitleBarLayout } from '../shared/api'
 import { guardAppContents } from './security'
 import type { Bounds } from './window-state'
 
@@ -61,6 +61,8 @@ export class AppWindow extends EventEmitter<{ titleBar: [] }> {
   private _shown: WebContentsView | null = null
 
   private _fullScreen = false
+
+  private _chrome: ChromeColors | null = null
 
   /**
    * Opens the window.
@@ -172,9 +174,31 @@ export class AppWindow extends EventEmitter<{ titleBar: [] }> {
     const colors = themeColors()
     this.window.setBackgroundColor(colors.strip)
     this.appView.setBackgroundColor(colors.background)
-    if (process.platform !== 'darwin') {
-      this.window.setTitleBarOverlay({ color: colors.strip, symbolColor: colors.foreground, height: TITLE_BAR_HEIGHT })
+    this.applyOverlay()
+  }
+
+  /**
+   * Gives the window buttons drawn over the tab strip the colors of the strip.
+   * @param chrome The colors of the strip, null for those of the system appearance.
+   */
+  setChrome (chrome: ChromeColors | null): void {
+    if (chrome?.background === this._chrome?.background) {
+      return
     }
+    this._chrome = chrome
+    this.applyOverlay()
+  }
+
+  /**
+   * Colors the window buttons drawn over the tab strip on Windows and Linux like the strip; the macOS buttons keep
+   * their own colors.
+   */
+  private applyOverlay (): void {
+    if (process.platform === 'darwin') {
+      return
+    }
+    const colors = themeColors()
+    this.window.setTitleBarOverlay({ color: this._chrome?.background ?? colors.strip, symbolColor: this._chrome?.foreground ?? colors.foreground, height: TITLE_BAR_HEIGHT })
   }
 
   /**

@@ -1,0 +1,12 @@
+node_modules
+.pnpm-store
+out
+dist
+coverage
+test-results
+playwright-report
+.DS_Store
+*.log
+*.tsbuildinfo
+.idea
+.vscode

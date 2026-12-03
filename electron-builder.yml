@@ -1,0 +1,39 @@
+appId: app.appsys.devtool-desktop
+productName: Devtool Desktop
+copyright: Copyright 2026 AppSys SAS
+artifactName: ${name}-${version}-${os}-${arch}.${ext}
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+asar: true
+afterPack: build/ad-hoc-sign.mjs
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  identity: null
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+linux:
+  icon: build/icon.png
+  category: Development
+  maintainer: AppSys
+  synopsis: Every running devtool in one window
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]

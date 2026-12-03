@@ -1,0 +1,122 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { type ElectronApplication, expect, test } from '@playwright/test'
+import { type FakeDevtool, type Sandbox, appPage, assertPortsFree, createSandbox, isViewShown, launchApp, startFakeDevtool, waitFor } from '../helpers'
+
+const OUTPUT = process.env.SCREENSHOTS_DIR ?? path.join(import.meta.dirname, '..', '..', 'test-results', 'screenshots')
+const PORTS = [17451, 17452]
+
+let sandbox: Sandbox
+let app: ElectronApplication | null = null
+const fakes: FakeDevtool[] = []
+
+/**
+ * Captures the content of the window: its interface with the visible devtool view drawn over it. The window buttons,
+ * drawn by the system, are not part of it.
+ * @param application The application.
+ * @param name The file name.
+ */
+async function capture (application: ElectronApplication, name: string): Promise<void> {
+  await new Promise(resolve => {
+    setTimeout(resolve, 700)
+  })
+  const png = await application.evaluate(async ({ BaseWindow, nativeImage }) => {
+    const window = BaseWindow.getAllWindows()[0]!
+    const [appView, ...devtoolViews] = window.contentView.children as Electron.WebContentsView[]
+    const base = await appView!.webContents.capturePage()
+    const size = base.getSize()
+    const bitmap = base.toBitmap()
+    const ratio = size.width / appView!.getBounds().width
+    for (const view of devtoolViews.filter(child => child.getVisible())) {
+      const image = await view.webContents.capturePage()
+      const pixels = image.toBitmap()
+      const rowBytes = image.getSize().width * 4
+      const top = Math.round(view.getBounds().y * ratio)
+      for (let row = 0; row < image.getSize().height && top + row < size.height; row++) {
+        pixels.copy(bitmap, (top + row) * size.width * 4, row * rowBytes, (row + 1) * rowBytes)
+      }
+    }
+    return nativeImage.createFromBitmap(bitmap, size).toPNG().toString('base64')
+  })
+  writeFileSync(path.join(OUTPUT, `${name}.png`), Buffer.from(png, 'base64'))
+}
+
+/**
+ * Switches the appearance of the application.
+ * @param application The application.
+ * @param theme The appearance.
+ */
+async function setTheme (application: ElectronApplication, theme: 'light' | 'dark'): Promise<void> {
+  await application.evaluate(({ nativeTheme }, value) => {
+    nativeTheme.themeSource = value
+  }, theme)
+}
+
+test.beforeEach(async () => {
+  await assertPortsFree(PORTS)
+  sandbox = createSandbox()
+  mkdirSync(OUTPUT, { recursive: true })
+})
+
+test.afterEach(async () => {
+  await app?.close()
+  app = null
+  for (const fake of fakes.splice(0)) {
+    fake.process.kill('SIGKILL')
+  }
+  sandbox.dispose()
+})
+
+test('captures every screen in light and dark', async () => {
+  const configFile = path.join(sandbox.configHome, 'appsys', 'devtool-desktop', 'config.yml')
+  mkdirSync(path.dirname(configFile), { recursive: true })
+  writeFileSync(configFile, [
+    '# Devtools of this machine',
+    'launchers:',
+    '  acme:',
+    '    name: Acme Devtool',
+    '    folder: ~/projects/acme',
+    '    command: [pnpm, dev]',
+    '  billing:',
+    '    name: Billing Platform With A Rather Long Name',
+    '    folder: ~/projects/billing',
+    '    command: [yarn, platform, server]',
+    '    ports: { server: 6740, loadBalancer: 8443, dns: 5300 }',
+    '    env: { FOO: bar }',
+    ''
+  ].join('\n'))
+  mkdirSync(path.join(sandbox.stateHome, 'appsys', 'devtool-desktop'), { recursive: true })
+  writeFileSync(path.join(sandbox.stateHome, 'appsys', 'devtool-desktop', 'acme.log'), [
+    '\u001b[1m> acme@1.0.0 dev\u001b[0m',
+    '\u001b[32m✔\u001b[0m server listening on \u001b[36mhttp://127.0.0.1:6730\u001b[0m',
+    '\u001b[33mwarning\u001b[0m a configuration key is deprecated',
+    '\u001b[31merror\u001b[0m could not reach the database, retrying in 5 s',
+    ''
+  ].join('\n'))
+
+  const electronApp = await launchApp(sandbox)
+  app = electronApp
+  const page = await appPage(electronApp)
+  await expect(page.locator('[data-start="acme"]')).toBeVisible()
+
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(electronApp, theme)
+    await capture(electronApp, `${theme}-empty`)
+    await page.getByRole('button', { name: 'Open settings' }).click()
+    await expect(page.locator('[data-launcher="billing"]')).toBeVisible()
+    await capture(electronApp, `${theme}-settings`)
+    await page.locator('[data-logs="acme"]').click()
+    await expect(page.locator('[data-logs-output]')).toContainText('could not reach')
+    await capture(electronApp, `${theme}-logs`)
+    await page.locator('[data-close-panel]').click()
+  }
+
+  fakes.push(await startFakeDevtool(sandbox, PORTS[0]!, 'alpha', 'Alpha Devtool'))
+  fakes.push(await startFakeDevtool(sandbox, PORTS[1]!, 'beta', 'Beta Devtool With A Long Name'))
+  await expect(page.getByRole('tab')).toHaveCount(2, { timeout: 15_000 })
+  await waitFor(() => isViewShown(electronApp, PORTS[0]!), 10_000, 'first view shown')
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(electronApp, theme)
+    await capture(electronApp, `${theme}-tabs`)
+  }
+})

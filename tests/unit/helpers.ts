@@ -1,0 +1,109 @@
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { LauncherConfig } from '../../src/main/launchers/config'
+
+/** Whether the tests run on a system with POSIX shells and process groups. */
+export const POSIX = process.platform !== 'win32'
+
+/** Temporary folders of a test. */
+export interface TempFolders {
+  root: string
+  home: string
+  state: string
+  bin: string
+  /** Removes the folders. */
+  dispose: () => void
+}
+
+/**
+ * Creates the temporary folders of a test, its home holding a `.profile` that puts its programs first on the PATH of
+ * login shells, as a user profile does.
+ * @returns The folders.
+ */
+export function tempFolders (): TempFolders {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'devtool-desktop-unit-')))
+  const folders = { root, home: path.join(root, 'home'), state: path.join(root, 'state'), bin: path.join(root, 'bin') }
+  for (const folder of [folders.home, folders.state, folders.bin]) {
+    mkdirSync(folder, { recursive: true })
+  }
+  writeFileSync(path.join(folders.home, '.profile'), `PATH='${folders.bin}':"$PATH"\nexport PATH\n`)
+  return { ...folders, dispose: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+/**
+ * Writes an executable program.
+ * @param file The program.
+ * @param content Its content, starting with its shebang.
+ * @returns The program.
+ */
+export function writeProgram (file: string, content: string): string {
+  writeFileSync(file, content)
+  chmodSync(file, 0o755)
+  return file
+}
+
+/**
+ * Writes a fake devtool program: it logs its arguments, folder and FOO as one JSON line to `$FAKE_LOG`, then runs
+ * until SIGINT, which it ignores when `FAKE_IGNORE_INT` is set.
+ * @param bin The folder of the program.
+ * @param name Its name.
+ * @returns The program.
+ */
+export function writeFakeDevtool (bin: string, name = 'fakedev'): string {
+  return writeProgram(path.join(bin, name), `#!${process.execPath}
+const fs = require('node:fs')
+fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), foo: process.env.FOO ?? null, launch: process.env.DEVTOOL_DESKTOP_LAUNCH ?? null, pid: process.pid }) + '\\n')
+console.log('fake started')
+process.on('SIGINT', () => {
+  if (process.env.FAKE_IGNORE_INT) {
+    fs.appendFileSync(process.env.FAKE_LOG, 'INT ignored\\n')
+    return
+  }
+  fs.appendFileSync(process.env.FAKE_LOG, 'INT\\n')
+  process.exit(0)
+})
+setInterval(() => {}, 1000)
+`)
+}
+
+/**
+ * Builds a launcher.
+ * @param change The fields that differ from a minimal launcher.
+ * @returns The launcher.
+ */
+export function launcher (change: Partial<LauncherConfig> = {}): LauncherConfig {
+  return { slug: 'demo', name: null, folder: '/tmp', command: ['fakedev'], ports: {}, env: {}, wsl: null, ...change }
+}
+
+/**
+ * Waits until a condition holds.
+ * @param condition The condition.
+ * @param timeoutMs Longest wait.
+ * @returns Resolves once it holds, rejects after the wait.
+ */
+export async function waitUntil (condition: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    if (await condition()) {
+      return
+    }
+    await sleep(50)
+  }
+  throw new Error('condition not met in time')
+}
+
+/**
+ * Tells whether a process runs.
+ * @param pid The process, negative for a process group.
+ * @returns True when it runs.
+ */
+export function alive (pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}

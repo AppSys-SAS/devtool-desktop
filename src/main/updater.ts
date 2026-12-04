@@ -78,7 +78,8 @@ export function updateMenuItems (state: UpdateState, actions: UpdateActions): Me
 /**
  * Keeps the application up to date from its releases: checks at start and then at an interval, lets the source download
  * a new version in the background, and tells where the update stands. A version the application cannot install, or
- * fails to install, is offered for download instead; a failed check or download is tried again at the next interval.
+ * fails to install before quitting, is offered for download instead; a failed check or download is tried again at the
+ * next interval.
  * The source logs its own errors.
  */
 export class AppUpdater {

@@ -80,8 +80,10 @@ The application looks for a new version in the [releases](https://github.com/App
 of this repository when it starts, then every 6 hours, and downloads it in the background. The menu of its icon, under
 the version line, tells where the update stands: Downloading `<version>`..., then Restart to Update (`<version>`),
 which installs the new version and starts the application again. A downloaded version not installed that way is
-installed when the application quits. A failed check or download shows nothing and is tried again 6 hours later; a
-version that fails to install is offered as Download `<version>`, which opens the latest release in your browser.
+installed when the application quits. A failed check or download shows nothing and is tried again 6 hours later. An
+install that fails before the application quits, such as a refused administrator password for a `.deb`, is offered as
+Download `<version>`, which opens the latest release in your browser, and is tried again when the application quits. A
+version that is still not installed is found again at the next start.
 
 - Windows: the installer of the new version runs, then the application starts again.
 - Linux: the AppImage is replaced by the new one; a `.deb` is installed with `dpkg`, which asks for your administrator
@@ -273,8 +275,10 @@ pnpm package      # packages for the current system, in dist
 `E2E_EXECUTABLE=<path of the packaged executable> pnpm exec playwright test` runs the end-to-end tests against a
 package.
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org/): release-please opens the release pull
-request from them, and merging it builds the packages of every system and attaches them to the release.
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/), from which release-please writes the
+changelog and picks the next version. A release is started by hand: running the Release Please workflow opens the
+release pull request, of the version given or of the one release-please picks, and merging it creates the release and
+builds the packages of every system, attached to it once built.
 
 ## Built with
 

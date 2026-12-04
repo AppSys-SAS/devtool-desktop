@@ -1,5 +1,6 @@
 import { type Session, WebContentsView } from 'electron'
 import { parseThemeColor } from './chrome-colors'
+import { checkAddress, IDENTITY_PATH, type IdentityAnswer, PROBE_TIMEOUT_MS } from './identity'
 import { originOf } from './policy'
 import { guardDevtoolContents } from './security'
 
@@ -36,6 +37,9 @@ const RETRY_FIRST_MS = 5000
 /** Longest wait before a failed page is opened again. */
 const RETRY_MAX_MS = 60_000
 
+/** Largest identity body read from an address of the interface. */
+const MAX_IDENTITY_CHARACTERS = 64 * 1024
+
 /** The addresses of a devtool. */
 export interface InterfaceAddresses {
   /** The address opened first: the public address of the devtool's host, or the same as `local`. */
@@ -49,10 +53,12 @@ export interface InterfaceAddresses {
 /**
  * The page of one devtool, kept alive while its tab exists. It opens the public address of the interface first, and
  * its address on this machine when the main frame fails to load the public one before showing a page, until the next
- * load.
+ * load. An address that answers another identity than the server of the devtool counts as failed before it is loaded.
  */
 export class DevtoolView {
   readonly view: WebContentsView
+
+  private readonly _session: Session
 
   private _addresses: InterfaceAddresses = { ui: '', local: '', server: '' }
 
@@ -95,6 +101,7 @@ export class DevtoolView {
    */
   constructor (session: Session, background: string, onState: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
     this._onState = onState
+    this._session = session
     this.view = new WebContentsView({
       webPreferences: {
         session,
@@ -236,7 +243,8 @@ export class DevtoolView {
   }
 
   /**
-   * Opens one of the addresses of the interface.
+   * Opens one of the addresses of the interface once it is checked to serve the devtool, an address serving another
+   * one failing at once; the page loading meanwhile is stopped, so that none of its events count for this attempt.
    * @param target Which address.
    */
   private open (target: 'ui' | 'local'): void {
@@ -245,11 +253,37 @@ export class DevtoolView {
     this._target = target
     this._leaving = null
     this.setState('loading')
-    this.view.webContents.loadURL(url).catch((error: { errno?: number, code?: string }) => {
-      if (error.errno !== ABORTED) {
-        this.fail(attempt, url, error.errno ?? 0, error.code ?? 'ERR_FAILED')
+    this.view.webContents.stop()
+    void checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, url).then(check => {
+      if (attempt !== this._attempt || this.view.webContents.isDestroyed()) {
+        return
       }
+      if (check === 'other') {
+        this.fail(attempt, url, 0, 'ERR_OTHER_DEVTOOL', `${url} does not serve this devtool.`)
+        return
+      }
+      this.view.webContents.loadURL(url).catch((error: { errno?: number, code?: string }) => {
+        if (error.errno !== ABORTED) {
+          this.fail(attempt, url, error.errno ?? 0, error.code ?? 'ERR_FAILED')
+        }
+      })
     })
+  }
+
+  /**
+   * Requests the identity path of an origin through the session of the devtool pages, so that it trusts the
+   * certificates its pages trust, following no redirect.
+   * @param origin The origin.
+   * @returns Its answer, null when none came in time.
+   */
+  private async requestIdentity (origin: string): Promise<IdentityAnswer | null> {
+    try {
+      const response = await this._session.fetch(new URL(IDENTITY_PATH, origin).href, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+      const body = response.status === 200 ? (await response.text()).slice(0, MAX_IDENTITY_CHARACTERS) : ''
+      return { status: response.status, body }
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -282,9 +316,10 @@ export class DevtoolView {
   }
 
   /**
-   * Closes the page for good.
+   * Closes the page for good, the address it was checking never opened.
    */
   destroy (): void {
+    this._attempt++
     if (!this.view.webContents.isDestroyed()) {
       this.view.webContents.close()
     }

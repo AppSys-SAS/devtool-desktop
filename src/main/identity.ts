@@ -1,5 +1,6 @@
 import http from 'node:http'
 import { type DevtoolAnswer, parseIdentity } from './instances'
+import { originOf } from './policy'
 
 /** Path under which a running devtool tells who it is. */
 export const IDENTITY_PATH = '/devtool.json'
@@ -69,6 +70,48 @@ function getLocal (port: number, urlPath: string, timeoutMs: number, maxBytes: n
 export async function probeIdentity (port: number, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<DevtoolAnswer | null> {
   const answer = await getLocal(port, IDENTITY_PATH, timeoutMs, MAX_IDENTITY_BYTES)
   return answer?.status === 200 ? parseIdentity(answer.body.toString('utf8')) : null
+}
+
+/** What an origin answered at the identity path: its status and, for a 200, its body. */
+export interface IdentityAnswer {
+  status: number
+  body: string
+}
+
+/**
+ * What an address of the interface tells about the devtool it serves: `same` when it serves the devtool of the server,
+ * `other` when it answers another identity, something else than an identity, or no such path, `unknown` when its
+ * answer proves nothing (no connection, a certificate refused, a redirect, a timeout, an error of a gateway or of a
+ * devtool restarting), its page then loaded and telling why it fails, if it does.
+ */
+export type AddressCheck = 'same' | 'other' | 'unknown'
+
+/** The status of a server that has no such path, which a devtool always has. */
+const NOT_FOUND = 404
+
+/**
+ * Tells whether an address of the interface serves the devtool of a server, from the identities their origins answer.
+ * @param requestIdentity Requests the identity path of an origin, null when no answer came.
+ * @param server The address of the server of the devtool.
+ * @param address The address of the interface.
+ * @returns What the address tells about the devtool it serves.
+ */
+export async function checkAddress (requestIdentity: (origin: string) => Promise<IdentityAnswer | null>, server: string, address: string): Promise<AddressCheck> {
+  const serverOrigin = originOf(server)
+  const addressOrigin = originOf(address)
+  if (serverOrigin === null || addressOrigin === null) {
+    return 'unknown'
+  }
+  if (addressOrigin === serverOrigin) {
+    return 'same'
+  }
+  const [expected, answered] = await Promise.all([serverOrigin, addressOrigin].map(async origin => requestIdentity(origin).catch(() => null)))
+  const identity = expected?.status === 200 ? parseIdentity(expected.body) : null
+  if (!identity || !answered || (answered.status !== 200 && answered.status !== NOT_FOUND)) {
+    return 'unknown'
+  }
+  const served = answered.status === 200 ? parseIdentity(answered.body) : null
+  return served?.pid === identity.pid && served.startedAt === identity.startedAt ? 'same' : 'other'
 }
 
 /**

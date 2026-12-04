@@ -1,22 +1,63 @@
+<div align="center">
+
+<a href="https://github.com/AppSys-SAS/devtool-desktop/releases/latest"><img src="build/icon.svg" alt="Devtool Desktop" width="112"></a>
+
 # Devtool Desktop
 
-Devtool Desktop shows every running [devtool](https://github.com/AppSys-SAS/devtool) of your machine in one
-window, one tab each, and starts or stops them for you.
+**Every running devtool of your machine, in one window.**
 
-- **One tab per devtool.** Each devtool you run (`pnpm dev`, `devtool server`...) shows up as a tab in the title
+One tab per [AppSys Devtool](https://github.com/AppSys-SAS/devtool), and launchers that start and stop them,
+on macOS, Windows (with WSL) and Linux.
+
+[![CI](https://img.shields.io/github/actions/workflow/status/AppSys-SAS/devtool-desktop/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white)](https://github.com/AppSys-SAS/devtool-desktop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/AppSys-SAS/devtool-desktop?color=6f3aff&logo=github)](https://github.com/AppSys-SAS/devtool-desktop/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/AppSys-SAS/devtool-desktop/total?color=6f3aff)](https://github.com/AppSys-SAS/devtool-desktop/releases)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-20085e)](#install)
+[![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-fe5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-f66766)](LICENSE)
+
+[Download](https://github.com/AppSys-SAS/devtool-desktop/releases/latest) ·
+[AppSys Devtool](https://github.com/AppSys-SAS/devtool) ·
+[Devtool documentation](https://appsys-sas.github.io/devtool/)
+
+</div>
+
+---
+
+## Table of contents
+
+- [Features](#features)
+- [Install](#install)
+- [Updates](#updates)
+- [How devtools are found](#how-devtools-are-found)
+- [Closing and quitting](#closing-and-quitting)
+- [Launchers](#launchers)
+- [Windows and WSL](#windows-and-wsl)
+- [Security](#security)
+- [Development](#development)
+- [Built with](#built-with)
+- [License](#license)
+- [Trademark](#trademark)
+
+## Features
+
+- **One tab per devtool** - Each devtool you run (`pnpm dev`, `devtool server`...) shows up as a tab in the title
   bar, with its icon, its name and a status dot. Switching tabs keeps every page alive: terminals keep their state.
-- **Restarts do not lose the tab.** A tab is a devtool's name and port, not its process: when the devtool restarts,
+- **Restarts do not lose the tab** - A tab is a devtool's name and port, not its process: when the devtool restarts,
   the same tab reloads.
-- **Launchers.** Declare how to start your devtools once; start, restart, stop them and follow their logs from the
+- **Launchers** - Declare how to start your devtools once; start, restart, stop them and follow their logs from the
   window. They keep running when you quit the application.
-- **Windows and WSL.** On Windows, devtools running inside your WSL distributions show up too, and launchers can run
+- **Windows and WSL** - On Windows, devtools running inside your WSL distributions show up too, and launchers can run
   inside a distribution.
-- **Stays in the background.** Closing the window hides it: the application keeps running with its pages alive, from
+- **Stays in the background** - Closing the window hides it: the application keeps running with its pages alive, from
   an icon in the macOS menu bar or the notification area of Windows and Linux.
+- **Updates itself** - New versions are downloaded from the releases of this repository and installed on a restart.
 
 ## Install
 
-Download the package of your system from the [releases](https://github.com/AppSys-SAS/devtool-desktop/releases):
+Download the package of your system from the [latest release](https://github.com/AppSys-SAS/devtool-desktop/releases/latest):
 
 | System | Package |
 |---|---|
@@ -32,6 +73,24 @@ The packages are not signed with a developer certificate yet:
 - Windows: SmartScreen asks for a confirmation on the first launch (More info > Run anyway).
 - Linux: make the AppImage executable (`chmod +x`), or install the `.deb` with `sudo apt install ./<file>.deb`. On
   Ubuntu 24.04 and later, AppArmor restricts the sandbox an AppImage relies on: prefer the `.deb` there.
+
+## Updates
+
+The application looks for a new version in the [releases](https://github.com/AppSys-SAS/devtool-desktop/releases)
+of this repository when it starts, then every 6 hours, and downloads it in the background. The menu of its icon, under
+the version line, tells where the update stands: Downloading `<version>`..., then Restart to Update (`<version>`),
+which installs the new version and starts the application again. A downloaded version not installed that way is
+installed when the application quits. A failed check or download shows nothing and is tried again 6 hours later; a
+version that fails to install is offered as Download `<version>`, which opens the latest release in your browser.
+
+- Windows: the installer of the new version runs, then the application starts again.
+- Linux: the AppImage is replaced by the new one; a `.deb` is installed with `dpkg`, which asks for your administrator
+  password.
+- macOS: macOS installs an update only for an application signed with a developer certificate, which this one is not
+  yet. The application reads its own signature and, while it is not signed that way, downloads nothing: the menu shows
+  Download `<version>` as soon as a version is found, to install it as the first time.
+
+Launchers keep running across an update, as when quitting.
 
 ## How devtools are found
 
@@ -80,9 +139,10 @@ devtool's process once its server confirms it is still that process.
 Closing the window (its close button, Cmd+W on macOS, Alt+F4 on Windows and Linux) hides it, leaving full screen first
 on macOS: the application keeps running and the devtool pages stay loaded, terminals keeping their state. Its icon in
 the macOS menu bar, or in the notification area on Windows and Linux, has a menu with the version of the application,
-Open and Quit; on Windows a click on the icon opens the window too, and on macOS a click on the dock icon, or Open in
-the dock menu while the window is hidden. Launching the application again opens the window of the one running, which
-is the way back on a Linux desktop that shows no notification area icons (GNOME without an AppIndicator extension).
+where an update stands, Open and Quit; on Windows a click on the icon opens the window too, and on macOS a click on the
+dock icon, or Open in the dock menu while the window is hidden. Launching the application again opens the window of the
+one running, which is the way back on a Linux desktop that shows no notification area icons (GNOME without an
+AppIndicator extension).
 
 Quit (from the menu of that icon, Cmd+Q on macOS, or when the session ends) closes the window and ends the application,
 the window size being kept. Launchers keep running.
@@ -213,6 +273,33 @@ pnpm package      # packages for the current system, in dist
 `E2E_EXECUTABLE=<path of the packaged executable> pnpm exec playwright test` runs the end-to-end tests against a
 package.
 
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/): release-please opens the release pull
+request from them, and merging it builds the packages of every system and attaches them to the release.
+
+## Built with
+
+Devtool Desktop stands on the shoulders of these open-source projects. Thanks to their authors and contributors.
+
+| Area | Projects |
+|---|---|
+| Application | [Electron](https://www.electronjs.org), [electron-vite](https://electron-vite.org), [electron-builder](https://www.electron.build), [electron-updater](https://www.electron.build/auto-update) |
+| Interface | [Vue](https://vuejs.org), [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com), [Lucide](https://lucide.dev), [xterm.js](https://xtermjs.org), [Inter](https://rsms.me/inter) (packaged by [Fontsource](https://fontsource.org)) |
+| Configuration | [YAML](https://eemeli.org/yaml) |
+| Tests | [Vitest](https://vitest.dev), [Playwright](https://playwright.dev) |
+
 ## License
 
-[Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+Copyright 2026 AppSys SAS. Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).
+
+## Trademark
+
+AppSys is a registered trademark of AppSys SAS. The license covers the code, not the AppSys name or
+logos: a fork may describe itself as based on Devtool Desktop, but not use the name or logos for its
+own product or suggest an endorsement by AppSys.
+
+<div align="center">
+<br>
+<a href="https://appsys.digital"><img src="https://raw.githubusercontent.com/AppSys-SAS/devtool/main/docs/public/brand/appsys.svg" alt="AppSys" height="28"></a>
+<br>
+<sub>Made by <a href="https://appsys.digital">AppSys</a>: app development, infrastructure and European hosting.</sub>
+</div>

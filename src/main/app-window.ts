@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import path from 'node:path'
-import { BaseWindow, type Rectangle, WebContentsView, nativeTheme, screen } from 'electron'
+import { BaseWindow, type Rectangle, WebContentsView, app, nativeTheme, screen } from 'electron'
 import type { ChromeColors, TitleBarLayout } from '../shared/api'
 import { guardAppContents } from './security'
 import type { Bounds } from './window-state'
@@ -64,6 +64,9 @@ export class AppWindow extends EventEmitter<{ titleBar: [] }> {
 
   private _chrome: ChromeColors | null = null
 
+  /** Hides the window once it left full screen, while a close waits for it. */
+  private _hideAfterFullScreen: (() => void) | null = null
+
   /**
    * Opens the window.
    * @param bounds Its last bounds, null for the default size.
@@ -109,15 +112,89 @@ export class AppWindow extends EventEmitter<{ titleBar: [] }> {
     this.layout()
 
     this.appView.webContents.once('did-finish-load', () => {
+      if (this.window.isDestroyed()) {
+        return
+      }
       if (maximized) {
         this.window.maximize()
       }
       this.window.show()
     })
     const load = renderer.url ? this.appView.webContents.loadURL(renderer.url) : this.appView.webContents.loadFile(renderer.file)
-    load.catch(() => this.window.show())
+    load.catch(() => {
+      if (!this.window.isDestroyed()) {
+        this.window.show()
+      }
+    })
     if (process.platform !== 'darwin') {
       this.window.setMenuBarVisibility(false)
+    }
+  }
+
+  /**
+   * Makes closing the window hide it, its pages staying alive, until the application quits.
+   * @param quitting Tells whether the application is quitting, when closing really closes the window.
+   */
+  hideOnClose (quitting: () => boolean): void {
+    this.window.on('close', event => {
+      if (quitting()) {
+        return
+      }
+      event.preventDefault()
+      this.hide()
+    })
+  }
+
+  /**
+   * Hides the window, on macOS leaving full screen first, where hiding would leave an empty space: the window counts
+   * as full screen from the start of its entering animation to the end of its leaving one.
+   */
+  hide (): void {
+    const fullScreen = process.platform === 'darwin' && (this._fullScreen || this.window.isFullScreen())
+    if (this._hideAfterFullScreen) {
+      if (fullScreen) {
+        return
+      }
+      this.dropHideAfterFullScreen()
+    }
+    if (!fullScreen) {
+      this.window.hide()
+      return
+    }
+    this._hideAfterFullScreen = () => {
+      this._hideAfterFullScreen = null
+      this.window.hide()
+    }
+    this.window.once('leave-full-screen', this._hideAfterFullScreen)
+    this.window.setFullScreen(false)
+  }
+
+  /**
+   * Shows the window in front of the others, restored when minimized, and cancels a hide waiting for full screen to end;
+   * nothing once the window is closed.
+   */
+  reveal (): void {
+    if (this.window.isDestroyed()) {
+      return
+    }
+    this.dropHideAfterFullScreen()
+    if (this.window.isMinimized()) {
+      this.window.restore()
+    }
+    this.window.show()
+    this.window.focus()
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true })
+    }
+  }
+
+  /**
+   * Drops the hide waiting for the window to leave full screen, if any.
+   */
+  private dropHideAfterFullScreen (): void {
+    if (this._hideAfterFullScreen) {
+      this.window.removeListener('leave-full-screen', this._hideAfterFullScreen)
+      this._hideAfterFullScreen = null
     }
   }
 
@@ -223,12 +300,16 @@ export class AppWindow extends EventEmitter<{ titleBar: [] }> {
   }
 
   /**
-   * Notes whether the window is full screen, where the macOS window buttons are hidden.
+   * Notes whether the window is full screen, where the macOS window buttons are hidden, and asks again a window that
+   * ends entering full screen while a hide waits to leave it, as macOS may drop a request made during the transition.
    * @param fullScreen Whether it is.
    */
   private setFullScreen (fullScreen: boolean): void {
     this._fullScreen = fullScreen
     this.emit('titleBar')
+    if (fullScreen && this._hideAfterFullScreen) {
+      this.window.setFullScreen(false)
+    }
   }
 }
 

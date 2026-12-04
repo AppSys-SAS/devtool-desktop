@@ -103,9 +103,10 @@ export class Controller {
   /**
    * Opens a link of another application a devtool page opens: at once for a scheme the person chose to always open
    * from the page of that devtool, else once they agree, the question naming the devtool, telling a link of a frame
-   * or a popup apart, and showing the whole link. Only a link the main frame of the page opened itself may be
-   * remembered. One question at a time, a link arriving meanwhile being dropped, as are links too long to show and,
-   * for a while after the person refused one, every link of other applications of the same devtool.
+   * or a popup apart, and showing the whole link over the window, shown in front first. Only a link the main frame of
+   * the page opened itself may be remembered. One question at a time, a link arriving meanwhile being dropped, as are
+   * links too long to show and, for a while after the person refused one, every link of other applications of the same
+   * devtool.
    * @param url The link.
    * @param key The key of the devtool whose page opens the link.
    * @param fromPage Whether the main frame of the page opened the link itself.
@@ -131,6 +132,7 @@ export class Controller {
       this._askingLink = true
       try {
         const name = discovery.get(key)?.instance.displayName ?? 'A devtool'
+        window.reveal()
         const answer = await dialog.showMessageBox(window.window, {
           type: 'question',
           message: `${fromPage ? name : `A site shown in ${name}`} wants to open a ${scheme}: link with another application. Open it?`,
@@ -215,9 +217,12 @@ export class Controller {
   }
 
   /**
-   * Applies the system appearance to the window.
+   * Applies the system appearance to the window, unless it is closed.
    */
   applyTheme (): void {
+    if (this._parts.window.window.isDestroyed()) {
+      return
+    }
     this._parts.window.applyTheme()
     for (const { view } of this._views.values()) {
       view.view.setBackgroundColor(themeColors().background)
@@ -251,10 +256,14 @@ export class Controller {
   }
 
   /**
-   * Brings views, tab order, selection and launcher matches in line with discovery, then tells the interface.
+   * Brings views, tab order, selection and launcher matches in line with discovery, then tells the interface; nothing
+   * once the window is closed.
    */
   private sync (): void {
     const { discovery, launchers, windowState, window } = this._parts
+    if (window.window.isDestroyed()) {
+      return
+    }
     const devtools = discovery.list()
     /**
      * Identifies the process of a devtool.
@@ -385,16 +394,22 @@ export class Controller {
   }
 
   /**
-   * Shows the view of the selected devtool when its page is loaded and no panel is open.
+   * Shows the view of the selected devtool when its page is loaded and no panel is open, while the window is open.
    */
   private updateShownView (): void {
+    if (this._parts.window.window.isDestroyed()) {
+      return
+    }
     this._parts.window.show(this.shownView()?.view ?? null)
   }
 
   /**
-   * Loads again the pages that failed of the devtools that answer, each once its wait is over.
+   * Loads again the pages that failed of the devtools that answer, each once its wait is over, while the window is open.
    */
   private retryFailedViews (): void {
+    if (this._parts.window.window.isDestroyed()) {
+      return
+    }
     for (const [key, { view }] of this._views) {
       if (this._parts.discovery.get(key)?.reachable) {
         view.retry()
@@ -404,7 +419,7 @@ export class Controller {
 
   /**
    * Sends the state to the interface, and gives its strip colors to the window buttons, once the current changes are
-   * done.
+   * done, unless the window was closed meanwhile.
    */
   private broadcast (): void {
     if (this._broadcastQueued) {
@@ -415,7 +430,7 @@ export class Controller {
       this._broadcastQueued = false
       const { window } = this._parts
       const contents = window.appView.webContents
-      if (!contents.isDestroyed()) {
+      if (!window.window.isDestroyed() && !contents.isDestroyed()) {
         const state = this.state()
         window.setChrome(state.chrome)
         contents.send(CHANNELS.state, state)
@@ -535,13 +550,14 @@ export class Controller {
   }
 
   /**
-   * Tells the user that something failed, in a message box over the window.
+   * Tells the user that something failed, in a message box over the window, shown in front first.
    * @param message What failed.
    * @param error Why.
    */
   private showError (message: string, error: unknown): void {
     const { window } = this._parts.window
     if (!window.isDestroyed()) {
+      this._parts.window.reveal()
       dialog.showMessageBox(window, { type: 'error', message, detail: error instanceof Error ? error.message : String(error) }).catch(() => {})
     }
   }

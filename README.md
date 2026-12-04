@@ -11,6 +11,8 @@ window, one tab each, and starts or stops them for you.
   window. They keep running when you quit the application.
 - **Windows and WSL.** On Windows, devtools running inside your WSL distributions show up too, and launchers can run
   inside a distribution.
+- **Stays in the background.** Closing the window hides it: the application keeps running with its pages alive, from
+  an icon in the macOS menu bar or the notification area of Windows and Linux.
 
 ## Install
 
@@ -72,6 +74,18 @@ application.
 Right-click a tab for its actions: Reload, Open in Browser, Copy URL, Stop, and for a devtool started by a launcher,
 Restart and Logs. Stop goes through the launcher when a launcher started the devtool, else sends SIGINT to the
 devtool's process once its server confirms it is still that process.
+
+## Closing and quitting
+
+Closing the window (its close button, Cmd+W on macOS, Alt+F4 on Windows and Linux) hides it, leaving full screen first
+on macOS: the application keeps running and the devtool pages stay loaded, terminals keeping their state. Its icon in
+the macOS menu bar, or in the notification area on Windows and Linux, has a menu with the version of the application,
+Open and Quit; on Windows a click on the icon opens the window too, and on macOS a click on the dock icon, or Open in
+the dock menu while the window is hidden. Launching the application again opens the window of the one running, which
+is the way back on a Linux desktop that shows no notification area icons (GNOME without an AppIndicator extension).
+
+Quit (from the menu of that icon, Cmd+Q on macOS, or when the session ends) closes the window and ends the application,
+the window size being kept. Launchers keep running.
 
 ## Launchers
 

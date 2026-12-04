@@ -1,6 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { X509Certificate, createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -159,19 +160,64 @@ export async function startFakeDevtool (sandbox: Sandbox, port: number, name: st
 }
 
 /**
+ * Gives the arguments starting the application in a sandbox: the build of `out` first, unless the packaged executable
+ * named by `E2E_EXECUTABLE` runs.
+ * @param sandbox The sandbox.
+ * @param switches More command line switches, such as Chromium ones.
+ * @returns The arguments.
+ */
+function appArguments (sandbox: Sandbox, switches: string[] = []): string[] {
+  const args = [`--user-data-dir=${path.join(sandbox.root, 'user-data')}`, ...switches]
+  return process.env.E2E_EXECUTABLE ? args : [path.join(ROOT, 'out', 'main', 'index.js'), ...args]
+}
+
+/**
  * Starts the application in a sandbox: the packaged executable named by `E2E_EXECUTABLE`, else the build of `out`.
  * @param sandbox The sandbox.
  * @param switches More command line switches, such as Chromium ones.
  * @returns The application.
  */
 export async function launchApp (sandbox: Sandbox, switches: string[] = []): Promise<ElectronApplication> {
-  const args = [`--user-data-dir=${path.join(sandbox.root, 'user-data')}`, ...switches]
   const executable = process.env.E2E_EXECUTABLE
   return electron.launch({
-    ...(executable ? { executablePath: executable, args } : { args: [path.join(ROOT, 'out', 'main', 'index.js'), ...args] }),
+    ...(executable ? { executablePath: executable } : {}),
+    args: appArguments(sandbox, switches),
     env: sandbox.env as Record<string, string>,
     colorScheme: null
   })
+}
+
+/**
+ * Starts the application in a sandbox as a person does, without driving it: the packaged executable named by
+ * `E2E_EXECUTABLE`, else Electron on the build of `out`.
+ * @param sandbox The sandbox.
+ * @returns The process.
+ */
+export function startApp (sandbox: Sandbox): ChildProcess {
+  const executable = process.env.E2E_EXECUTABLE ?? (createRequire(import.meta.url)('electron') as string)
+  return spawn(executable, appArguments(sandbox), { env: sandbox.env, stdio: 'ignore' })
+}
+
+/**
+ * Waits for a process to end, killing it when it runs too long.
+ * @param child The process.
+ * @param timeoutMs Longest wait, after which it gets SIGKILL.
+ * @returns Its exit code and the signal that ended it, `timeout` when it was killed for running too long.
+ */
+export async function processEnd (child: ChildProcess, timeoutMs: number): Promise<{ code: number | null, signal: NodeJS.Signals | null } | 'timeout'> {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return { code: child.exitCode, signal: child.signalCode }
+  }
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill('SIGKILL')
+  }, timeoutMs)
+  const end = await new Promise<{ code: number | null, signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('exit', (code, signal) => resolve({ code, signal }))
+  }).finally(() => clearTimeout(timer))
+  return timedOut ? 'timeout' : end
 }
 
 /**

@@ -59,14 +59,14 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            targets: --mac dmg --arm64 --x64
-            files: dist/*.dmg
+            targets: --mac dmg zip --arm64 --x64
+            files: dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
           - os: windows-latest
             targets: --win nsis --x64
-            files: dist/*.exe
+            files: dist/*.exe dist/*.blockmap dist/latest.yml
           - os: ubuntu-latest
             targets: --linux AppImage deb --x64 --arm64
-            files: dist/*.AppImage dist/*.deb
+            files: dist/*.AppImage dist/*.deb dist/latest-linux.yml dist/latest-linux-arm64.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

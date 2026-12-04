@@ -38,4 +38,9 @@ describe('trayMenuItems', () => {
     items[1]?.click?.({} as Electron.MenuItem, undefined, {})
     expect(open).toHaveBeenCalledTimes(1)
   })
+
+  it('lists where the update stands right under the version', () => {
+    const items = trayMenuItems('Devtool Desktop', '1.2.3', vi.fn(), [{ label: 'Restart to Update (1.3.0)' }])
+    expect(items.map(item => item.label ?? item.type)).toEqual(['Devtool Desktop (1.2.3)', 'Restart to Update (1.3.0)', 'Open', 'separator', 'Quit'])
+  })
 })

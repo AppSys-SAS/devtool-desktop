@@ -16,15 +16,17 @@ export function trayIconFile (platform: NodeJS.Platform, darkTaskbar: boolean): 
 }
 
 /**
- * Lists the items of the tray menu: the name and version of the application, Open and Quit.
+ * Lists the items of the tray menu: the name and version of the application, where its update stands, Open and Quit.
  * @param name The name of the application.
  * @param version Its version.
  * @param open Shows the window.
+ * @param updateItems The items telling where the update of the application stands.
  * @returns The items.
  */
-export function trayMenuItems (name: string, version: string, open: () => void): MenuItemConstructorOptions[] {
+export function trayMenuItems (name: string, version: string, open: () => void, updateItems: MenuItemConstructorOptions[] = []): MenuItemConstructorOptions[] {
   return [
     { label: `${name} (${version})`, enabled: false },
+    ...updateItems,
     { label: 'Open', click: () => open() },
     { type: 'separator' },
     { label: 'Quit', role: 'quit' }
@@ -46,6 +48,8 @@ export class AppTray {
 
   private readonly _folder: string
 
+  private readonly _open: () => void
+
   /**
    * Shows the icon and its menu.
    * @param folder The folder of the tray icons.
@@ -53,12 +57,24 @@ export class AppTray {
    */
   constructor (folder: string, open: () => void) {
     this._folder = folder
+    this._open = open
     this._tray = new Tray(this.icon())
     this._tray.setToolTip(app.name)
-    this._tray.setContextMenu(Menu.buildFromTemplate(trayMenuItems(app.name, app.getVersion(), open)))
+    this.setUpdateItems([])
     if (process.platform !== 'darwin') {
       this._tray.on('click', () => open())
     }
+  }
+
+  /**
+   * Shows in the menu where the update of the application stands, unless the icon is gone.
+   * @param updateItems The items telling where the update stands.
+   */
+  setUpdateItems (updateItems: MenuItemConstructorOptions[]): void {
+    if (this._tray.isDestroyed()) {
+      return
+    }
+    this._tray.setContextMenu(Menu.buildFromTemplate(trayMenuItems(app.name, app.getVersion(), this._open, updateItems)))
   }
 
   /**

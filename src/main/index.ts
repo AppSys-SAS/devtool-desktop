@@ -1,13 +1,15 @@
 import path from 'node:path'
-import { app, dialog, nativeTheme, session } from 'electron'
+import { app, autoUpdater as nativeUpdater, dialog, nativeTheme, session } from 'electron'
+import electronUpdater from 'electron-updater'
 import { AppWindow, preloadPath } from './app-window'
 import { Controller } from './controller'
 import { Discovery } from './discovery'
 import { type HostSource, LocalHostSource, WslHostSource } from './hosts'
 import { LauncherService } from './launchers/service'
 import { configFile, instancesFolder, stateFolder } from './paths'
-import { denyPermissions, grantDevtoolPermissions } from './security'
+import { denyPermissions, grantDevtoolPermissions, openExternal } from './security'
 import { AppTray, addDockItem, trayIconsFolder } from './tray'
+import { AppUpdater, LATEST_RELEASE_URL, installsUpdates } from './updater'
 import { WindowState } from './window-state'
 import { WslClient } from './wsl'
 
@@ -24,7 +26,10 @@ let quitting = false
  */
 async function main (): Promise<void> {
   const windowState = new WindowState(stateFolder())
-  await windowState.load()
+  const [, installs] = await Promise.all([
+    windowState.load(),
+    app.isPackaged ? installsUpdates(process.platform, app.getPath('exe')) : false
+  ])
   if (quitting) {
     app.exit(0)
     return
@@ -69,20 +74,31 @@ async function main (): Promise<void> {
   if (process.platform === 'darwin') {
     addDockItem(window.window, () => window.reveal())
   }
+  let updater: AppUpdater | null = null
+  if (app.isPackaged) {
+    updater = new AppUpdater(electronUpdater.autoUpdater, installs, current => {
+      tray.setUpdateItems(current.menuItems(() => openExternal(LATEST_RELEASE_URL)))
+    })
+  }
 
   app.on('second-instance', () => window.reveal())
   app.on('activate', () => window.reveal())
   window.window.on('closed', () => {
     discovery.dispose()
     launchers.dispose()
+    updater?.dispose()
     app.quit()
   })
+  updater?.start()
   discovery.start()
   launchers.start()
 }
 
 if (app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
+    quitting = true
+  })
+  nativeUpdater.on('before-quit-for-update', () => {
     quitting = true
   })
   app.on('window-all-closed', () => app.quit())

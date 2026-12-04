@@ -86,6 +86,10 @@ test('tints the tab strip with the theme color of the devtool shown, and keeps t
     await expect(tab.getByRole('img', { name: 'Running' })).toBeVisible({ timeout: 15_000 })
   }
   expect(await isViewShown(electronApp, DARK_PORT) || await isViewShown(electronApp, LIGHT_PORT)).toBe(false)
+  for (const [tab, color] of [[darkTab, DARK], [lightTab, LIGHT]] as const) {
+    await tab.click()
+    await expect.poll(() => stripBackground(page), { timeout: 15_000 }).toBe(computedColor(color))
+  }
 
   for (const [tab, port, color] of [[darkTab, DARK_PORT, DARK], [lightTab, LIGHT_PORT, LIGHT], [darkTab, DARK_PORT, DARK], [plainTab, PLAIN_PORT, null], [lightTab, LIGHT_PORT, LIGHT]] as const) {
     const received = await selectRecordingChrome(page, tab, color ? computedColor(color) : application)

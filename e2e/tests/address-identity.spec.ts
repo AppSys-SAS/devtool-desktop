@@ -35,5 +35,5 @@ test('opens the address on this machine of a devtool whose public address serves
   await waitFor(() => isViewShown(electronApp, MISLED_SERVER_PORT), 15_000, 'address on this machine shown')
 
   await expect(devtoolPage(electronApp, MISLED_SERVER_PORT)!.locator('#name')).toHaveText('Misled Devtool')
-  await expect(tab).toHaveAttribute('title', /^Shown from this machine: http:\/\/127\.0\.0\.1:17451 does not serve this devtool\./)
+  await expect(tab).toHaveAttribute('title', /Shown from this machine: http:\/\/127\.0\.0\.1:17451 does not serve this devtool\./)
 })

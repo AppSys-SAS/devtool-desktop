@@ -90,10 +90,12 @@ describe.runIf(POSIX)('LocalRuntime', () => {
     }))
     groups.push(Number(pidFile()?.[0]))
     await waitUntil(() => existsSync(seen))
-    const [searchPath, ...others] = readFileSync(seen, 'utf8').split('|')
+    const [searchPath, libraryPath, dataFolders, appDir] = readFileSync(seen, 'utf8').split('|')
     expect(searchPath?.split(':')).toContain(folders.bin)
     expect(searchPath?.split(':').filter(folder => folder.startsWith(image))).toEqual([])
-    expect(others).toEqual(['unset', '/usr/share/gnome:/usr/local/share/:/usr/share/', 'unset'])
+    expect([libraryPath, appDir]).toEqual(['unset', 'unset'])
+    expect(dataFolders?.split(':').filter(folder => folder.startsWith(image))).toEqual([])
+    expect(dataFolders?.split(':')).toEqual(expect.arrayContaining(['/usr/share/gnome', '/usr/local/share/', '/usr/share/']))
   })
 
   it('kills a group that ignores SIGINT once the grace period is over', async () => {

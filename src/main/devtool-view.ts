@@ -90,6 +90,9 @@ export class DevtoolView {
   /** When the failed page may be opened again, epoch milliseconds. */
   private _retryAt = 0
 
+  /** The attempt whose address is being loaded, whose history starts over once its page has loaded. */
+  private _historyReset = 0
+
   private readonly _onState: () => void
 
   /**
@@ -124,10 +127,7 @@ export class DevtoolView {
       }
     })
     contents.on('did-navigate', () => {
-      if (this._committed !== this._attempt) {
-        this._committed = this._attempt
-        contents.navigationHistory.clear()
-      }
+      this._committed = this._attempt
     })
     contents.on('did-frame-navigate', () => this._onState())
     contents.on('did-navigate-in-page', () => this._onState())
@@ -274,7 +274,8 @@ export class DevtoolView {
 
   /**
    * Opens one of the addresses of the interface once it is checked to serve the devtool, an address serving another
-   * one failing at once; the page loading meanwhile is stopped, so that none of its events count for this attempt.
+   * one failing at once; the page loading meanwhile is stopped, so that none of its events count for this attempt. Once
+   * the page has loaded, its history starts over from it.
    * @param target Which address.
    */
   private open (target: 'ui' | 'local'): void {
@@ -292,6 +293,7 @@ export class DevtoolView {
         this.fail(attempt, url, 0, 'ERR_OTHER_DEVTOOL', `${url} does not serve this devtool.`)
         return
       }
+      this._historyReset = attempt
       this.view.webContents.loadURL(url).catch((error: { errno?: number, code?: string }) => {
         if (error.errno !== ABORTED) {
           this.fail(attempt, url, error.errno ?? 0, error.code ?? 'ERR_FAILED')
@@ -356,13 +358,18 @@ export class DevtoolView {
   }
 
   /**
-   * Changes the page state, telling the owner.
+   * Changes the page state, telling the owner; the first page loaded for the address being loaded starts its history
+   * over.
    * @param state The new state.
    */
   private setState (state: PageState): void {
     if (state === 'loaded') {
       this._error = null
       this._retries = 0
+      if (this._historyReset === this._attempt) {
+        this._historyReset = 0
+        this.view.webContents.navigationHistory.clear()
+      }
     }
     if (this._state !== state) {
       this._state = state

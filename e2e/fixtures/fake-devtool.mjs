@@ -95,6 +95,9 @@ function handle (request, response) {
   } else if (url === '/empty') {
     response.writeHead(204)
     response.end()
+  } else if (url === '/client-redirect') {
+    response.writeHead(200, { 'content-type': 'text/html' })
+    response.end('<!doctype html><script>location.replace("/")</script>')
   } else if (url === '/frame' || url.startsWith('/frame?')) {
     response.writeHead(200, { 'content-type': 'text/html' })
     response.end('<!doctype html><p>frame</p><a id="frame-app-link" href="other-probe://from-frame">application link</a><a id="frame-next" href="/frame?next">next frame page</a>')

@@ -57,9 +57,7 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await app?.close()
   app = null
-  for (const fake of fakes.splice(0)) {
-    fake.process.kill('SIGKILL')
-  }
+  await Promise.all(fakes.splice(0).map(async fake => fake.stop('SIGKILL')))
   sandbox.dispose()
 })
 

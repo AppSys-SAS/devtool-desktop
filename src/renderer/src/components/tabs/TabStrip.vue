@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, Settings } from '@lucide/vue'
-import { computed, onMounted, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import type { ChromeColors, TabNavigation, TabState, TitleBarLayout } from '../../../../shared/api'
 import TabItem from './TabItem.vue'
 
@@ -48,7 +48,8 @@ const colors = computed(() => {
 })
 
 /**
- * Scrolls the tab list so that the selected tab is in view.
+ * Scrolls the tab list so that the selected tab is in view: on mount, when the list is resized, and when the selection
+ * or the tabs change.
  */
 function revealSelected (): void {
   const key = props.selected
@@ -70,7 +71,14 @@ function onWheel (event: WheelEvent): void {
   event.preventDefault()
 }
 
-onMounted(revealSelected)
+const resizes = new ResizeObserver(revealSelected)
+
+onMounted(() => {
+  if (tabList.value) {
+    resizes.observe(tabList.value)
+  }
+})
+onBeforeUnmount(() => resizes.disconnect())
 watch([() => props.selected, () => props.tabs.length], revealSelected, { flush: 'post' })
 </script>
 

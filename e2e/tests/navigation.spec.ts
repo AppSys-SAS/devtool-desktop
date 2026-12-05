@@ -4,6 +4,7 @@ import { type FakeDevtool, type Sandbox, appPage, assertPortsFree, createSandbox
 
 const PORT = 17481
 const SCROLL_PORTS = [17482, 17483, 17484, 17485, 17486, 17487, 17488, 17489]
+const REDIRECT_PORT = 17490
 
 let sandbox: Sandbox
 let app: ElectronApplication | null = null
@@ -20,16 +21,14 @@ async function historyLength (application: ElectronApplication, prefix: string):
 }
 
 test.beforeEach(async () => {
-  await assertPortsFree([PORT, ...SCROLL_PORTS])
+  await assertPortsFree([PORT, ...SCROLL_PORTS, REDIRECT_PORT])
   sandbox = createSandbox()
 })
 
 test.afterEach(async () => {
   await app?.close()
   app = null
-  for (const fake of fakes.splice(0)) {
-    fake.process.kill('SIGKILL')
-  }
+  await Promise.all(fakes.splice(0).map(async fake => fake.stop('SIGKILL')))
   sandbox.dispose()
 })
 
@@ -98,28 +97,70 @@ test('goes back and forward in the page shown, from the strip, the menu and the 
   await expect(forward).toBeEnabled()
 })
 
+test('starts the history over when the page redirects itself while it loads', async () => {
+  const root = `http://127.0.0.1:${REDIRECT_PORT}/`
+  fakes.push(await startFakeDevtool(sandbox, REDIRECT_PORT, 'redirecting', 'Redirecting Devtool', { url: `${root}client-redirect` }))
+  const electronApp = await launchApp(sandbox)
+  app = electronApp
+  const page = await appPage(electronApp)
+  const strip = tabStrip(page)
+  const back = strip.getByRole('button', { name: 'Back', exact: true })
+
+  await waitFor(() => isViewShown(electronApp, REDIRECT_PORT), 15_000, 'view shown')
+  const devtool = devtoolPage(electronApp, REDIRECT_PORT)!
+  await waitFor(() => devtool.url() === root, 10_000, 'page redirected itself')
+  await devtool.addInitScript(() => {
+    history.pushState = () => undefined
+  })
+  await devtool.locator('#local').click()
+  await expect(back).toBeEnabled()
+
+  const key = await strip.getByRole('tab').first().getAttribute('data-tab')
+  await page.evaluate(tab => (window as unknown as { desktop: DesktopApi }).desktop.reloadTab(tab), key ?? '')
+  await waitFor(async () => await historyLength(electronApp, root) === 1, 10_000, 'history of the redirected load only')
+  await page.waitForTimeout(1000)
+  expect(await historyLength(electronApp, root)).toBe(1)
+  expect(devtool.url()).toBe(root)
+  await expect(back).toBeDisabled()
+})
+
 test('scrolls the tabs that do not fit, keeping the arrows and the settings in reach and the selected tab in view', async () => {
   for (const [index, port] of SCROLL_PORTS.entries()) {
     fakes.push(await startFakeDevtool(sandbox, port, `scroll${index + 1}`, `Scroll Devtool ${index + 1}`))
   }
   const electronApp = await launchApp(sandbox)
   app = electronApp
-  await electronApp.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setSize(700, 500))
+  await electronApp.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setSize(1800, 500))
   const page = await appPage(electronApp)
   const strip = tabStrip(page)
   const tabs = page.getByRole('tab')
   const list = page.getByRole('tablist')
+  const first = tabs.first()
+  const last = tabs.last()
   await expect(tabs).toHaveCount(SCROLL_PORTS.length, { timeout: 30_000 })
 
-  expect(await list.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+  /**
+   * Selects a tab from the main process, as a shortcut does.
+   * @param tab The tab.
+   */
+  async function select (tab: typeof first): Promise<void> {
+    const key = await tab.getAttribute('data-tab')
+    await page.evaluate(selected => (window as unknown as { desktop: DesktopApi }).desktop.selectTab(selected), key ?? '')
+  }
+
+  await select(last)
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await electronApp.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.setSize(700, 500))
+  await expect.poll(() => list.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+  await expect(last).toBeInViewport({ ratio: 1 })
   for (const name of ['Back', 'Forward', 'Settings']) {
     await expect(strip.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
   }
 
-  const last = tabs.last()
+  await select(first)
+  await expect(first).toBeInViewport({ ratio: 1 })
   await expect(last).not.toBeInViewport({ ratio: 1 })
-  const key = await last.getAttribute('data-tab')
-  await page.evaluate(tab => (window as unknown as { desktop: DesktopApi }).desktop.selectTab(tab), key ?? '')
+  await select(last)
   await expect(last).toBeInViewport({ ratio: 1 })
 
   await list.evaluate(element => {

@@ -74,7 +74,7 @@ export async function assertPortsFree (ports: number[]): Promise<void> {
 export interface FakeDevtool {
   process: ChildProcess
   pid: number
-  /** Stops the server: SIGINT removes its instance file, SIGKILL leaves it. */
+  /** Stops the server and waits for its exit, at once when it already exited: SIGINT removes its instance file, SIGKILL leaves it. */
   stop: (signal?: NodeJS.Signals) => Promise<void>
 }
 
@@ -150,6 +150,9 @@ export async function startFakeDevtool (sandbox: Sandbox, port: number, name: st
     process: child,
     pid,
     stop: async (signal = 'SIGINT') => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        return
+      }
       const exited = new Promise(resolve => {
         child.once('exit', resolve)
       })

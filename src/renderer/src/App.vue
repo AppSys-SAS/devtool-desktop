@@ -36,7 +36,9 @@ function toggleSettings (): void {
       :title-bar="state.titleBar"
       :settings-open="settingsOpen"
       :chrome="state.chrome"
+      :navigation="state.navigation"
       @select="key => desktop.selectTab(key)"
+      @navigate="step => desktop.navigate(step)"
       @menu="(key, x, y) => desktop.showTabMenu(key, x, y)"
       @settings="toggleSettings"
     />

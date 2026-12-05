@@ -127,7 +127,12 @@ adt:
 ```
 
 Tabs keep the order in which their devtools were first seen. That order, the last selected tab and the window size
-are kept in `<state folder>/window.json`.
+are kept in `<state folder>/window.json`. When the tabs do not fit, the strip scrolls sideways, with the trackpad or the
+mouse wheel, and keeps the selected tab in view.
+
+The arrows at the left of the tab strip go back and forward in the page of the devtool shown, as do View > Back and
+Forward, Cmd+[ and Cmd+] on macOS, and the back and forward buttons of the mouse on Windows and Linux. The history
+covers the current load of the page: opening it again, after a restart of the devtool or a Reload, starts a new one.
 
 While a devtool's page is shown, the tab strip takes the theme color the page declares (`<meta name="theme-color">`,
 the color of the devtool's sidebar), with black or white text, whichever contrasts more, and follows it when the

@@ -1,4 +1,5 @@
 import { type Session, WebContentsView } from 'electron'
+import type { TabNavigation } from '../shared/api'
 import { parseThemeColor } from './chrome-colors'
 import { checkAddress, IDENTITY_PATH, type IdentityAnswer, PROBE_TIMEOUT_MS } from './identity'
 import { originOf } from './policy'
@@ -95,7 +96,7 @@ export class DevtoolView {
    * Creates the view of a devtool, with no preload and no Node.js, in the session of the devtool pages.
    * @param session The session of the devtool pages.
    * @param background The color shown before the page paints.
-   * @param onState Called when the page state or its theme color changes.
+   * @param onState Called when the page state, its theme color or its history changes.
    * @param openApplicationLink Opens a link of another application the page opens once the person agrees, told whether
    * the main frame of the page opened it itself.
    */
@@ -123,8 +124,13 @@ export class DevtoolView {
       }
     })
     contents.on('did-navigate', () => {
-      this._committed = this._attempt
+      if (this._committed !== this._attempt) {
+        this._committed = this._attempt
+        contents.navigationHistory.clear()
+      }
     })
+    contents.on('did-frame-navigate', () => this._onState())
+    contents.on('did-navigate-in-page', () => this._onState())
     contents.on('did-finish-load', () => {
       if (this._committed === this._attempt) {
         this.setState('loaded')
@@ -192,6 +198,30 @@ export class DevtoolView {
    */
   get error (): string | null {
     return this._error
+  }
+
+  /**
+   * Tells whether the page can go back or forward in the history of its current load.
+   * @returns Where it can go, nowhere while it is not loaded.
+   */
+  get navigation (): TabNavigation {
+    const history = this.view.webContents.navigationHistory
+    const loaded = this._state === 'loaded'
+    return { back: loaded && history.canGoBack(), forward: loaded && history.canGoForward() }
+  }
+
+  /**
+   * Goes back or forward in the history of the page, when it is loaded and can.
+   * @param step -1 to go back, 1 to go forward.
+   */
+  navigate (step: -1 | 1): void {
+    const { back, forward } = this.navigation
+    const history = this.view.webContents.navigationHistory
+    if (step === -1 && back) {
+      history.goBack()
+    } else if (step === 1 && forward) {
+      history.goForward()
+    }
   }
 
   /**

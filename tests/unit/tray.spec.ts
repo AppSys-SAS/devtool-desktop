@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { type TrayTab, paintWaitingDot, trayIconFile, trayIconsFolder, trayMenuItems, trayMenuKey } from '../../src/main/tray'
+import { type TrayTab, menuBadgesShown, paintWaitingDot, trayIconFile, trayIconsFolder, trayMenuItems, trayMenuKey } from '../../src/main/tray'
 
 vi.mock('electron', () => ({}))
 
@@ -59,6 +59,16 @@ describe('trayMenuItems', () => {
     expect(second).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
     expect(trayMenuItems('Devtool Desktop', '1.2.3', vi.fn(), [], tabs, false)[2]?.badge).toBeUndefined()
+  })
+})
+
+describe('menuBadgesShown', () => {
+  it('shows menu badges on macOS 14 and later only', () => {
+    expect(menuBadgesShown('darwin', '14.0')).toBe(true)
+    expect(menuBadgesShown('darwin', '15.4.1')).toBe(true)
+    expect(menuBadgesShown('darwin', '13.7.2')).toBe(false)
+    expect(menuBadgesShown('win32', '10.0.22631')).toBe(false)
+    expect(menuBadgesShown('linux', '6.8.0')).toBe(false)
   })
 })
 

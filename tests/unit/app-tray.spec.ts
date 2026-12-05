@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 const electron = vi.hoisted(() => {
   const loads: string[] = []
   const images: unknown[] = []
+  const menus: unknown[] = []
 
   /**
    * Gives an image of 16 by 16 pixels at one scale.
@@ -36,7 +37,15 @@ const electron = vi.hoisted(() => {
 
     setToolTip (): void {}
     setTitle (): void {}
-    setContextMenu (): void {}
+
+    /**
+     * Shows a menu.
+     * @param menu The menu.
+     */
+    setContextMenu (menu: unknown): void {
+      menus.push(menu)
+    }
+
     on (): void {}
 
     /**
@@ -51,6 +60,7 @@ const electron = vi.hoisted(() => {
   return {
     loads,
     images,
+    menus,
     module: {
       Tray,
       Menu: { buildFromTemplate: () => ({}) },
@@ -80,18 +90,50 @@ function tabs (waiting: number): { key: string, label: string, waiting: number, 
   return [{ key: 'acme', label: 'Acme', waiting, open: () => {} }]
 }
 
-describe('AppTray outside macOS', () => {
-  const platform = process.platform
+/**
+ * Runs the tests of a block as on a system and a version of it.
+ * @param platform The system.
+ * @param version Its version.
+ */
+function runOn (platform: NodeJS.Platform, version: string): void {
+  const real = process.platform
 
   beforeAll(() => {
-    Object.defineProperty(process, 'platform', { value: 'linux' })
+    Object.defineProperty(process, 'platform', { value: platform })
+    Object.defineProperty(process, 'getSystemVersion', { value: () => version, configurable: true })
   })
 
   afterAll(() => {
-    Object.defineProperty(process, 'platform', { value: platform })
+    Object.defineProperty(process, 'platform', { value: real })
+    Reflect.deleteProperty(process, 'getSystemVersion')
   })
+}
+
+describe('AppTray on macOS', () => {
+  runOn('darwin', '13.0')
+
+  it('builds the menu again for a new number only where its items show one, from macOS 14', () => {
+    const before13 = electron.menus.length
+    const tray13 = new AppTray('/icons', () => {})
+    tray13.setTabs(tabs(1))
+    tray13.setTabs(tabs(2))
+    expect(electron.menus.length - before13).toBe(2)
+
+    Object.defineProperty(process, 'getSystemVersion', { value: () => '14.4.1', configurable: true })
+    const before14 = electron.menus.length
+    const tray14 = new AppTray('/icons', () => {})
+    tray14.setTabs(tabs(1))
+    tray14.setTabs(tabs(2))
+    expect(electron.menus.length - before14).toBe(3)
+  })
+})
+
+describe('AppTray outside macOS', () => {
+  runOn('linux', '6.8.0')
 
   it('loads its icons once per appearance and shows another image only when the dot appears or goes', () => {
+    electron.loads.length = 0
+    electron.images.length = 0
     const tray = new AppTray('/icons', () => {})
     expect(electron.loads).toHaveLength(1)
     const plain = electron.images[0]

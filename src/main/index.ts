@@ -3,6 +3,7 @@ import { app, autoUpdater as nativeUpdater, dialog, nativeTheme, session } from 
 import electronUpdater from 'electron-updater'
 import { AppWindow, preloadPath } from './app-window'
 import { Controller } from './controller'
+import { devtoolPreloadPath } from './devtool-view'
 import { Discovery } from './discovery'
 import { type HostSource, LocalHostSource, WslHostSource } from './hosts'
 import { LauncherService } from './launchers/service'
@@ -62,11 +63,11 @@ async function main (): Promise<void> {
   window.window.on('session-end', () => {
     quitting = true
   })
-  controller = new Controller({ window, discovery, launchers, windowState, session: devtoolSession })
+  const tray = new AppTray(trayIconsFolder(mainFolder), () => window.reveal())
+  controller = new Controller({ window, discovery, launchers, windowState, session: devtoolSession, devtoolPreload: devtoolPreloadPath(mainFolder), tray })
   const attached = controller
   grantDevtoolPermissions(devtoolSession, () => attached.devtoolOrigins())
   attached.attach()
-  const tray = new AppTray(trayIconsFolder(mainFolder), () => window.reveal())
   nativeTheme.on('updated', () => {
     attached.applyTheme()
     tray.applyTheme()

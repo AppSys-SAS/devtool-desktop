@@ -32,6 +32,7 @@ on macOS, Windows (with WSL) and Linux.
 - [Install](#install)
 - [Updates](#updates)
 - [How devtools are found](#how-devtools-are-found)
+- [Waiting actions](#waiting-actions)
 - [Closing and quitting](#closing-and-quitting)
 - [Launchers](#launchers)
 - [Windows and WSL](#windows-and-wsl)
@@ -53,6 +54,8 @@ on macOS, Windows (with WSL) and Linux.
   inside a distribution.
 - **Stays in the background** - Closing the window hides it: the application keeps running with its pages alive, from
   an icon in the macOS menu bar or the notification area of Windows and Linux.
+- **Waiting actions** - What a devtool waits for you to answer (agent requests, secrets to type) shows on its tab, on
+  the application badge and on the icon of the menu bar or the notification area.
 - **Updates itself** - New versions are downloaded from the releases of this repository and installed on a restart.
 
 ## Install
@@ -144,12 +147,29 @@ Right-click a tab for its actions: Reload, Open in Browser, Copy URL, Stop, and 
 Restart and Logs. Stop goes through the launcher when a launcher started the devtool, else sends SIGINT to the
 devtool's process once its server confirms it is still that process.
 
+## Waiting actions
+
+A devtool page tells how many of its actions wait for you, such as agent requests and secrets to type, through the
+application badge of the web (`navigator.setAppBadge`). Devtool Desktop keeps only the number the devtool page itself
+sets: the sites a devtool embeds (integrations) set nothing, and a page that reloads, fails or closes counts 0 until it
+sets its number again. Then:
+
+- each tab shows the number of its devtool in a red pill;
+- the application badge shows their total: on the dock icon on macOS, on the launcher of desktops that support it
+  on Linux (Unity); Windows shows none;
+- the icon of the menu bar shows a red dot next to it on macOS, and the icon of the notification area a red dot on it
+  on Windows and Linux; its menu lists the tabs, opening the window on the one clicked, each with its number in a
+  badge on macOS 14 and later;
+- when the total grows while the window is not focused, the dock icon bounces once on macOS, and the window flashes
+  in the taskbar on Windows and Linux until you come back to it or nothing waits any more. A hidden window has no
+  taskbar button to flash.
+
 ## Closing and quitting
 
 Closing the window (its close button, Cmd+W on macOS, Alt+F4 on Windows and Linux) hides it, leaving full screen first
 on macOS: the application keeps running and the devtool pages stay loaded, terminals keeping their state. Its icon in
 the macOS menu bar, or in the notification area on Windows and Linux, has a menu with the version of the application,
-where an update stands, Open and Quit; on Windows a click on the icon opens the window too, and on macOS a click on the
+where an update stands, the tabs, Open and Quit; on Windows a click on the icon opens the window too, and on macOS a click on the
 dock icon, or Open in the dock menu while the window is hidden. Launching the application again opens the window of the
 one running, which is the way back on a Linux desktop that shows no notification area icons (GNOME without an
 AppIndicator extension).

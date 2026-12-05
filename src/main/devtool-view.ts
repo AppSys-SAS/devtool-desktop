@@ -1,8 +1,10 @@
-import { type Session, WebContentsView } from 'electron'
+import path from 'node:path'
+import { type Session, type WebFrameMain, WebContentsView } from 'electron'
 import type { TabNavigation } from '../shared/api'
+import { BADGE_CHANNEL } from '../shared/devtool-page'
 import { parseThemeColor } from './chrome-colors'
 import { checkAddress, IDENTITY_PATH, type IdentityAnswer, PROBE_TIMEOUT_MS } from './identity'
-import { originOf } from './policy'
+import { originOf, waitingCountOf } from './policy'
 import { guardDevtoolContents } from './security'
 
 /** Whether the page of a devtool view is shown. */
@@ -30,6 +32,15 @@ export function loadErrorMessage (url: string, code: number, description: string
     return `${host} does not resolve to an address on this computer (${description}).`
   }
   return `${url} could not be loaded (${description}).`
+}
+
+/**
+ * Gives the preload script of the devtool pages.
+ * @param mainFolder The folder of the built main process.
+ * @returns The path of the script.
+ */
+export function devtoolPreloadPath (mainFolder: string): string {
+  return path.join(mainFolder, '..', 'preload', 'devtool-page.cjs')
 }
 
 /** First wait before a failed page is opened again, doubled at each failure in a row. */
@@ -84,6 +95,8 @@ export class DevtoolView {
 
   private _themeColor: string | null = null
 
+  private _waiting = 0
+
   /** Failures in a row since the page last loaded or was opened on purpose. */
   private _retries = 0
 
@@ -98,24 +111,28 @@ export class DevtoolView {
   private readonly _onHistory: () => void
 
   /**
-   * Creates the view of a devtool, with no preload and no Node.js, in the session of the devtool pages.
+   * Creates the view of a devtool, with no Node.js, in the session of the devtool pages. Its preload runs in every
+   * frame and only reports the application badge each frame sets.
    * @param session The session of the devtool pages.
    * @param background The color shown before the page paints.
-   * @param onState Called when the page state or its theme color changes.
+   * @param preload The preload script of the devtool pages.
+   * @param onState Called when the page state, its theme color or its number of waiting actions changes.
    * @param onHistory Called when a frame of the page navigates, which may change where its history can go.
    * @param openApplicationLink Opens a link of another application the page opens once the person agrees, told whether
    * the main frame of the page opened it itself.
    */
-  constructor (session: Session, background: string, onState: () => void, onHistory: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
+  constructor (session: Session, background: string, preload: string, onState: () => void, onHistory: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
     this._onState = onState
     this._onHistory = onHistory
     this._session = session
     this.view = new WebContentsView({
       webPreferences: {
         session,
+        preload,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
+        nodeIntegrationInSubFrames: true,
         webSecurity: true,
         spellcheck: false
       }
@@ -132,6 +149,12 @@ export class DevtoolView {
     })
     contents.on('did-navigate', () => {
       this._committed = this._attempt
+      this.setWaiting(0)
+    })
+    contents.on('ipc-message', (event, channel, value) => {
+      if (channel === BADGE_CHANNEL) {
+        this.receiveWaiting(event.senderFrame, value)
+      }
     })
     contents.on('did-frame-navigate', () => this._onHistory())
     contents.on('did-navigate-in-page', () => this._onHistory())
@@ -158,6 +181,7 @@ export class DevtoolView {
       }
     })
     contents.on('render-process-gone', (_event, details) => {
+      this.setWaiting(0)
       const url = this._addresses[this._target]
       this.fail(this._attempt, url, 0, details.reason, `The page of ${url} stopped (${details.reason}).`)
     })
@@ -186,6 +210,15 @@ export class DevtoolView {
    */
   get themeColor (): string | null {
     return this._themeColor
+  }
+
+  /**
+   * Gives how many actions of the devtool wait for the person, as the main frame of its current page last published
+   * them through the application badge.
+   * @returns The number, 0 until the page publishes one and while no devtool page is shown.
+   */
+  get waiting (): number {
+    return this._waiting
   }
 
   /**
@@ -287,6 +320,7 @@ export class DevtoolView {
     const url = this._addresses[target]
     this._target = target
     this._leaving = null
+    this.setWaiting(0)
     this.setState('loading')
     this.view.webContents.stop()
     void checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, url).then(check => {
@@ -339,6 +373,7 @@ export class DevtoolView {
     const shown = this._committed === attempt
     this._failed = attempt
     this._committed = 0
+    this.setWaiting(0)
     const message = explanation ?? (this._leaving ? `${url} redirects to ${originOf(this._leaving) ?? this._leaving}, outside the devtool.` : loadErrorMessage(url, code, description))
     if (this._target === 'ui' && !shown && this._addresses.local !== this._addresses.ui) {
       this._fallback = message
@@ -358,6 +393,31 @@ export class DevtoolView {
     this._attempt++
     if (!this.view.webContents.isDestroyed()) {
       this.view.webContents.close()
+    }
+  }
+
+  /**
+   * Takes the application badge a frame of the page set, kept only from the main frame of a devtool page shown by the
+   * current attempt.
+   * @param frame The frame that set it, null once gone.
+   * @param value The value it set.
+   */
+  private receiveWaiting (frame: WebFrameMain | null, value: unknown): void {
+    const count = waitingCountOf(value)
+    if (count === null || !frame || frame !== this.view.webContents.mainFrame || this._committed !== this._attempt || !this.origins().has(frame.origin)) {
+      return
+    }
+    this.setWaiting(count)
+  }
+
+  /**
+   * Changes the number of waiting actions, telling the owner.
+   * @param waiting The new number.
+   */
+  private setWaiting (waiting: number): void {
+    if (this._waiting !== waiting) {
+      this._waiting = waiting
+      this._onState()
     }
   }
 

@@ -116,6 +116,28 @@ export function rateLimit (max: number, windowMs: number, now: () => number = Da
   }
 }
 
+/** Largest number of waiting actions a devtool page may publish. */
+export const MAX_WAITING = 999_999
+
+/**
+ * Reads the number of waiting actions a devtool page publishes as its application badge.
+ * @param value The value the page sent.
+ * @returns The number, null for anything but a whole number from 0 to `MAX_WAITING`.
+ */
+export function waitingCountOf (value: unknown): number | null {
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= MAX_WAITING ? value as number : null
+}
+
+/**
+ * Tells whether a tab waits for more actions than before.
+ * @param before The number of waiting actions of each tab before, by tab key.
+ * @param tabs The tabs now, with their number of waiting actions.
+ * @returns True when one of them waits for more than before, a tab not there before counting from 0.
+ */
+export function waitingGrew (before: ReadonlyMap<string, number>, tabs: readonly { key: string, waiting: number }[]): boolean {
+  return tabs.some(tab => tab.waiting > (before.get(tab.key) ?? 0))
+}
+
 /**
  * Tells whether a devtool page gets a permission.
  * @param permission The permission.

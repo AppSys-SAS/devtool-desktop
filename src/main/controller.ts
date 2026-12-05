@@ -1,4 +1,4 @@
-import { type IpcMainInvokeEvent, Menu, clipboard, dialog, ipcMain, shell } from 'electron'
+import { type IpcMainInvokeEvent, Menu, app, clipboard, dialog, ipcMain, shell } from 'electron'
 import { CHANNELS, type ChromeColors, type LauncherDraft, type Panel, type SaveResult, type TabNavigation, type TabState, type UiState } from '../shared/api'
 import type { AppWindow } from './app-window'
 import { themeColors } from './app-window'
@@ -12,8 +12,9 @@ import { isSameDevtool } from './instances'
 import type { LogFollower } from './launchers/logs'
 import { type LauncherService, carryMatches } from './launchers/service'
 import { type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
-import { externalHandling, originOf } from './policy'
+import { externalHandling, originOf, waitingGrew } from './policy'
 import { openExternal } from './security'
+import type { AppTray } from './tray'
 import type { WindowState } from './window-state'
 
 /** Longest link of another application shown to the person, a longer one being dropped. */
@@ -30,6 +31,9 @@ export interface ControllerParts {
   windowState: WindowState
   /** Session of the devtool pages. */
   session: Electron.Session
+  /** Preload script of the devtool pages. */
+  devtoolPreload: string
+  tray: AppTray
 }
 
 /**
@@ -87,6 +91,12 @@ export class Controller {
 
   /** Where the page shown could go in its history in the state last sent to the interface. */
   private _sentNavigation: TabNavigation = { back: false, forward: false }
+
+  /** The number of waiting actions of every tab, as the application badge last showed it. */
+  private _waiting = 0
+
+  /** The number of waiting actions of each tab as last shown, by tab key. */
+  private _waitingByTab: ReadonlyMap<string, number> = new Map()
 
   /** Whether a link of another application waits for the answer of the person. */
   private _askingLink = false
@@ -195,6 +205,9 @@ export class Controller {
         this.navigate(1)
       }
     })
+    if (process.platform !== 'darwin') {
+      window.window.on('focus', () => window.window.flashFrame(false))
+    }
     this.handleIpc()
     Menu.setApplicationMenu(applicationMenu(this.menuActions()))
   }
@@ -312,7 +325,7 @@ export class Controller {
     for (const devtool of devtools) {
       const known = this._views.get(devtool.key)
       if (!known) {
-        const view = new DevtoolView(this._parts.session, themeColors().background, () => this.sync(), () => {
+        const view = new DevtoolView(this._parts.session, themeColors().background, this._parts.devtoolPreload, () => this.sync(), () => {
           const { back, forward } = view.navigation
           if (this.shownView() === view && (back !== this._sentNavigation.back || forward !== this._sentNavigation.forward)) {
             this.broadcast()
@@ -396,7 +409,8 @@ export class Controller {
       pageError: devtool.reachable && !loaded ? view?.error ?? null : null,
       fallback: loaded ? view?.fallback ?? null : null,
       launcher: this._matches.get(devtool.key) ?? null,
-      pageShown: loaded && devtool.key === this._selected && !this._panel
+      pageShown: loaded && devtool.key === this._selected && !this._panel,
+      waiting: view?.waiting ?? 0
     }
   }
 
@@ -442,8 +456,8 @@ export class Controller {
   }
 
   /**
-   * Sends the state to the interface, and gives its strip colors to the window buttons, once the current changes are
-   * done, unless the window was closed meanwhile.
+   * Sends the state to the interface, gives its strip colors to the window buttons and shows the waiting actions of the
+   * tabs, once the current changes are done, unless the window was closed meanwhile.
    */
   private broadcast (): void {
     if (this._broadcastQueued) {
@@ -459,8 +473,52 @@ export class Controller {
         this._sentNavigation = state.navigation
         window.setChrome(state.chrome)
         contents.send(CHANNELS.state, state)
+        this.showWaiting(state.tabs)
       }
     })
+  }
+
+  /**
+   * Shows the waiting actions of the tabs: their total on the application badge, each tab in the tray menu, and, once
+   * a tab waits for more while the window is not focused, a single bounce of the dock icon on macOS or a flash of the
+   * window elsewhere, stopped there when nothing waits any more.
+   * @param tabs The tabs.
+   */
+  private showWaiting (tabs: TabState[]): void {
+    const { window, tray } = this._parts
+    const total = tabs.reduce((sum, tab) => sum + tab.waiting, 0)
+    const hosts = new Set(tabs.map(tab => tab.host)).size > 1
+    tray.setTabs(tabs.map(tab => ({
+      key: tab.key,
+      label: hosts ? `${tab.displayName} (${tab.hostLabel})` : tab.displayName,
+      waiting: tab.waiting,
+      open: () => this.openTab(tab.key)
+    })))
+    const grew = waitingGrew(this._waitingByTab, tabs)
+    this._waitingByTab = new Map(tabs.map(tab => [tab.key, tab.waiting]))
+    if (total !== this._waiting) {
+      this._waiting = total
+      app.setBadgeCount(total)
+      if (total === 0 && process.platform !== 'darwin') {
+        window.window.flashFrame(false)
+      }
+    }
+    if (grew && !window.window.isFocused()) {
+      if (process.platform === 'darwin') {
+        app.dock?.bounce('informational')
+      } else {
+        window.window.flashFrame(true)
+      }
+    }
+  }
+
+  /**
+   * Shows the window, on the tab of a devtool while it is still there.
+   * @param key The tab.
+   */
+  private openTab (key: string): void {
+    this._parts.window.reveal()
+    this.select(key)
   }
 
   /**

@@ -10,11 +10,16 @@ const props = defineProps<{
   showHost: boolean
 }>()
 
+const waitingLabel = computed(() => `${props.tab.waiting} ${props.tab.waiting === 1 ? 'action' : 'actions'} waiting`)
+
 const tooltip = computed(() => {
-  const { displayName, version, uiUrl, fallback } = props.tab
+  const { displayName, version, uiUrl, fallback, waiting } = props.tab
   const lines = [`${displayName} ${version}`, uiUrl]
   if (fallback) {
     lines.push(`Shown from this machine: ${fallback}`)
+  }
+  if (waiting) {
+    lines.push(waitingLabel.value)
   }
   return lines.join('\n')
 })
@@ -69,6 +74,12 @@ function onContextMenu (event: MouseEvent): void {
       role="img"
       aria-label="Shown from this machine"
     />
+    <span
+      v-if="tab.waiting"
+      class="shrink-0 rounded-full bg-destructive px-1.5 text-[11px] leading-4 font-medium text-white tabular-nums"
+      :aria-label="waitingLabel"
+      data-waiting
+    >{{ tab.waiting }}</span>
     <StatusDot :status="tab.status" />
   </button>
 </template>

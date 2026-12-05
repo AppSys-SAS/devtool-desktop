@@ -168,3 +168,34 @@ test('counts the waiting actions the main frame of each devtool publishes, on it
     await expectBadgePutBack(electronApp, 0)
   }
 })
+
+test('asks for the attention of the person once when actions keep growing while the window is not focused', async () => {
+  fakes.push(await startFakeDevtool(sandbox, FIRST_PORT, 'first', 'First Devtool'))
+  const electronApp = await launchApp(sandbox)
+  app = electronApp
+  const window = await appPage(electronApp)
+  const firstPill = window.getByRole('tab').filter({ hasText: 'First Devtool' }).locator('[data-waiting]')
+  const first = await openedPage(electronApp, FIRST_PORT)
+  await electronApp.evaluate(({ app: application, BaseWindow }) => {
+    const requests: string[] = []
+    Object.assign(globalThis, { attentionRequests: requests })
+    const main = BaseWindow.getAllWindows()[0]!
+    main.isFocused = () => false
+    main.flashFrame = flag => {
+      if (flag) {
+        requests.push('flash')
+      }
+    }
+    if (application.dock) {
+      application.dock.bounce = () => {
+        requests.push('bounce')
+        return 1
+      }
+    }
+  })
+  for (const count of [1, 2, 3]) {
+    await setBadge(first, count)
+    await expect(firstPill).toHaveText(String(count))
+  }
+  expect(await electronApp.evaluate(() => (globalThis as unknown as { attentionRequests: string[] }).attentionRequests)).toHaveLength(1)
+})

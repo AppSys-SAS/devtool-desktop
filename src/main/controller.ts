@@ -12,7 +12,7 @@ import { isSameDevtool } from './instances'
 import type { LogFollower } from './launchers/logs'
 import { type LauncherService, carryMatches } from './launchers/service'
 import { type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
-import { badgeNeedsSetting, externalHandling, originOf, waitingGrew } from './policy'
+import { badgeNeedsSetting, externalHandling, originOf, rateLimit, waitingGrew } from './policy'
 import { openExternal } from './security'
 import type { AppTray } from './tray'
 import type { WindowState } from './window-state'
@@ -22,6 +22,9 @@ const MAX_APPLICATION_LINK = 2000
 
 /** How long the links of other applications of a devtool are dropped without asking, once the person refused one. */
 const REFUSED_LINK_QUIET_MS = 60_000
+
+/** Shortest time between two requests for the attention of the person about waiting actions. */
+const ATTENTION_INTERVAL_MS = 30_000
 
 /** Everything the controller drives. */
 export interface ControllerParts {
@@ -94,6 +97,9 @@ export class Controller {
 
   /** The number of waiting actions of each tab as last shown, by tab key. */
   private _waitingByTab: ReadonlyMap<string, number> = new Map()
+
+  /** Tells whether the attention of the person may be requested again, counting the request when it may. */
+  private readonly _attentionAllowed = rateLimit(1, ATTENTION_INTERVAL_MS)
 
   /** Whether a link of another application waits for the answer of the person. */
   private _askingLink = false
@@ -481,7 +487,7 @@ export class Controller {
   /**
    * Shows the waiting actions of the tabs: their total on the application badge, each tab in the tray menu, and, once
    * a tab waits for more while the window is not focused, a single bounce of the dock icon on macOS or a flash of the
-   * window elsewhere, stopped there when nothing waits any more.
+   * window elsewhere, at most once in `ATTENTION_INTERVAL_MS` and stopped there when nothing waits any more.
    * @param tabs The tabs.
    */
   private showWaiting (tabs: TabState[]): void {
@@ -501,7 +507,7 @@ export class Controller {
     if (cleared && process.platform !== 'darwin') {
       window.window.flashFrame(false)
     }
-    if (grew && !window.window.isFocused()) {
+    if (grew && !window.window.isFocused() && this._attentionAllowed()) {
       if (process.platform === 'darwin') {
         app.dock?.bounce('informational')
       } else {

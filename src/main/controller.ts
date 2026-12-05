@@ -1,5 +1,5 @@
 import { type IpcMainInvokeEvent, Menu, clipboard, dialog, ipcMain, shell } from 'electron'
-import { CHANNELS, type ChromeColors, type LauncherDraft, type Panel, type SaveResult, type TabState, type UiState } from '../shared/api'
+import { CHANNELS, type ChromeColors, type LauncherDraft, type Panel, type SaveResult, type TabNavigation, type TabState, type UiState } from '../shared/api'
 import type { AppWindow } from './app-window'
 import { themeColors } from './app-window'
 import { deriveChromeColors } from './chrome-colors'
@@ -84,6 +84,9 @@ export class Controller {
   private _matchedProcesses = new Map<string, string>()
 
   private _broadcastQueued = false
+
+  /** Where the page shown could go in its history in the state last sent to the interface. */
+  private _sentNavigation: TabNavigation = { back: false, forward: false }
 
   /** Whether a link of another application waits for the answer of the person. */
   private _askingLink = false
@@ -310,7 +313,8 @@ export class Controller {
       const known = this._views.get(devtool.key)
       if (!known) {
         const view = new DevtoolView(this._parts.session, themeColors().background, () => this.sync(), () => {
-          if (this.shownView() === view) {
+          const { back, forward } = view.navigation
+          if (this.shownView() === view && (back !== this._sentNavigation.back || forward !== this._sentNavigation.forward)) {
             this.broadcast()
           }
         }, (url, fromPage) => {
@@ -452,6 +456,7 @@ export class Controller {
       const contents = window.appView.webContents
       if (!window.window.isDestroyed() && !contents.isDestroyed()) {
         const state = this.state()
+        this._sentNavigation = state.navigation
         window.setChrome(state.chrome)
         contents.send(CHANNELS.state, state)
       }

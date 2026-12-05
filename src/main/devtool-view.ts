@@ -110,20 +110,24 @@ export class DevtoolView {
 
   private readonly _onHistory: () => void
 
+  private readonly _onWaiting: () => void
+
   /**
    * Creates the view of a devtool, with no Node.js, in the session of the devtool pages. Its preload runs in every
    * frame and only reports the application badge each frame sets.
    * @param session The session of the devtool pages.
    * @param background The color shown before the page paints.
    * @param preload The preload script of the devtool pages.
-   * @param onState Called when the page state, its theme color or its number of waiting actions changes.
+   * @param onState Called when the page state or its theme color changes.
    * @param onHistory Called when a frame of the page navigates, which may change where its history can go.
+   * @param onWaiting Called when the number of waiting actions of the page changes.
    * @param openApplicationLink Opens a link of another application the page opens once the person agrees, told whether
    * the main frame of the page opened it itself.
    */
-  constructor (session: Session, background: string, preload: string, onState: () => void, onHistory: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
+  constructor (session: Session, background: string, preload: string, onState: () => void, onHistory: () => void, onWaiting: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
     this._onState = onState
     this._onHistory = onHistory
+    this._onWaiting = onWaiting
     this._session = session
     this.view = new WebContentsView({
       webPreferences: {
@@ -417,7 +421,7 @@ export class DevtoolView {
   private setWaiting (waiting: number): void {
     if (this._waiting !== waiting) {
       this._waiting = waiting
-      this._onState()
+      this._onWaiting()
     }
   }
 

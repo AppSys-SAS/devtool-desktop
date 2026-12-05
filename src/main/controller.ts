@@ -92,9 +92,6 @@ export class Controller {
   /** Where the page shown could go in its history in the state last sent to the interface. */
   private _sentNavigation: TabNavigation = { back: false, forward: false }
 
-  /** The number of waiting actions of every tab, as the application badge last showed it. */
-  private _waiting = 0
-
   /** The number of waiting actions of each tab as last shown, by tab key. */
   private _waitingByTab: ReadonlyMap<string, number> = new Map()
 
@@ -330,7 +327,7 @@ export class Controller {
           if (this.shownView() === view && (back !== this._sentNavigation.back || forward !== this._sentNavigation.forward)) {
             this.broadcast()
           }
-        }, (url, fromPage) => {
+        }, () => this.broadcast(), (url, fromPage) => {
           void this.openApplicationLink(url, devtool.key, fromPage)
         })
         window.addDevtoolView(view.view)
@@ -479,9 +476,9 @@ export class Controller {
   }
 
   /**
-   * Shows the waiting actions of the tabs: their total on the application badge, each tab in the tray menu, and, once
-   * a tab waits for more while the window is not focused, a single bounce of the dock icon on macOS or a flash of the
-   * window elsewhere, stopped there when nothing waits any more.
+   * Shows the waiting actions of the tabs: their total on the application badge, set again whenever it shows another
+   * number, each tab in the tray menu, and, once a tab waits for more while the window is not focused, a single bounce
+   * of the dock icon on macOS or a flash of the window elsewhere, stopped there when nothing waits any more.
    * @param tabs The tabs.
    */
   private showWaiting (tabs: TabState[]): void {
@@ -495,13 +492,13 @@ export class Controller {
       open: () => this.openTab(tab.key)
     })))
     const grew = waitingGrew(this._waitingByTab, tabs)
+    const cleared = total === 0 && [...this._waitingByTab.values()].some(waiting => waiting > 0)
     this._waitingByTab = new Map(tabs.map(tab => [tab.key, tab.waiting]))
-    if (total !== this._waiting) {
-      this._waiting = total
+    if (app.getBadgeCount() !== total) {
       app.setBadgeCount(total)
-      if (total === 0 && process.platform !== 'darwin') {
-        window.window.flashFrame(false)
-      }
+    }
+    if (cleared && process.platform !== 'darwin') {
+      window.window.flashFrame(false)
     }
     if (grew && !window.window.isFocused()) {
       if (process.platform === 'darwin') {

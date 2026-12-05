@@ -359,6 +359,35 @@ describe('AppUpdater', () => {
     expect(updater.state).toEqual({ kind: 'downloading', version: '1.2.0' })
   })
 
+  it('tells as failed a check whose version fails to download before the check ends', async () => {
+    const outcome = updater.checkNow()
+    source.emit('update-available', FOUND)
+    source.emit('error', new Error('ZIP file not provided\nupdateInfo: {}'))
+    source.settle(found())
+    expect(await outcome).toEqual({ kind: 'failed', reason: 'ZIP file not provided' })
+  })
+
+  it('tells as failed a check the source did not run', async () => {
+    const outcome = updater.checkNow()
+    source.settle(null)
+    expect(await outcome).toEqual({ kind: 'failed', reason: 'Updates are not checked in this build.' })
+  })
+
+  it('asks the source to install a version ready once, however many times asked, and again for the next version ready', () => {
+    updater.start()
+    source.emit('update-available', FOUND)
+    source.emit('update-downloaded', FOUND)
+    updater.install()
+    updater.apply(() => undefined, 'ready')
+    updater.install()
+    expect(source.installs).toBe(1)
+
+    source.emit('error', new Error('Code signature did not pass validation'))
+    source.emit('update-downloaded', FOUND)
+    updater.install()
+    expect(source.installs).toBe(2)
+  })
+
   it('asks the source nothing once disposed', async () => {
     updater.dispose()
     expect(await updater.checkNow()).toEqual({ kind: 'none' })

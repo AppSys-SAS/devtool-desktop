@@ -24,6 +24,8 @@ export interface TabState {
   launcher: string | null
   /** Whether the page of the devtool is shown over the content area. */
   pageShown: boolean
+  /** How many actions of the devtool wait for the person, as its page last published them. */
+  waiting: number
 }
 
 /** What a launcher is doing. */

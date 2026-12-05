@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { trayIconFile, trayIconsFolder, trayMenuItems } from '../../src/main/tray'
+import { paintWaitingDot, trayIconFile, trayIconsFolder, trayMenuItems } from '../../src/main/tray'
 
 vi.mock('electron', () => ({}))
 
@@ -42,5 +42,55 @@ describe('trayMenuItems', () => {
   it('lists where the update stands right under the version', () => {
     const items = trayMenuItems('Devtool Desktop', '1.2.3', vi.fn(), [{ label: 'Restart to Update (1.3.0)' }])
     expect(items.map(item => item.label ?? item.type)).toEqual(['Devtool Desktop (1.2.3)', 'Restart to Update (1.3.0)', 'Open', 'separator', 'Quit'])
+  })
+
+  it('lists the tabs between separators, each opening its own, with a badge for those waiting when badges are shown', () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const tabs = [
+      { key: 'a', label: 'Acme', waiting: 3, open: first },
+      { key: 'b', label: 'Shop', waiting: 0, open: second }
+    ]
+    const items = trayMenuItems('Devtool Desktop', '1.2.3', vi.fn(), [], tabs, true)
+    expect(items.map(item => item.label ?? item.type)).toEqual(['Devtool Desktop (1.2.3)', 'separator', 'Acme', 'Shop', 'separator', 'Open', 'separator', 'Quit'])
+    expect(items[2]?.badge).toEqual({ type: 'none', content: '3' })
+    expect(items[3]?.badge).toBeUndefined()
+    items[3]?.click?.({} as Electron.MenuItem, undefined, {})
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(first).not.toHaveBeenCalled()
+    expect(trayMenuItems('Devtool Desktop', '1.2.3', vi.fn(), [], tabs, false)[2]?.badge).toBeUndefined()
+  })
+})
+
+describe('paintWaitingDot', () => {
+  const size = 16
+
+  /**
+   * Gives a pixel of a bitmap.
+   * @param bitmap The pixels, 4 bytes each.
+   * @param x Its column.
+   * @param y Its row.
+   * @returns Its blue, green, red and alpha bytes.
+   */
+  const pixel = (bitmap: Buffer, x: number, y: number): number[] => [...bitmap.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
+
+  it('draws an opaque red dot in the top right corner, leaves the rest of the icon and the given pixels as they were', () => {
+    const icon = Buffer.alloc(size * size * 4, 0)
+    icon.fill(200, (8 * size + 2) * 4, (8 * size + 3) * 4)
+    const painted = paintWaitingDot(icon, size, size)
+    expect(pixel(painted, 12, 4)).toEqual([48, 59, 255, 255])
+    expect(pixel(painted, 2, 8)).toEqual([200, 200, 200, 200])
+    expect(pixel(painted, 0, 0)).toEqual([0, 0, 0, 0])
+    expect(pixel(painted, 15, 15)).toEqual([0, 0, 0, 0])
+    expect(pixel(icon, 12, 4)).toEqual([0, 0, 0, 0])
+  })
+
+  it('blends the edge of the dot over the icon, premultiplied', () => {
+    const icon = Buffer.alloc(size * size * 4, 255)
+    const painted = paintWaitingDot(icon, size, size)
+    const edge = pixel(painted, 8, 4)
+    expect(edge[3]).toBe(255)
+    expect(edge[0]).toBeGreaterThan(48)
+    expect(edge[0]).toBeLessThan(255)
   })
 })

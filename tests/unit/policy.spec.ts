@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit } from '../../src/main/policy'
+import { MAX_WAITING, externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit, waitingCountOf, waitingGrew } from '../../src/main/policy'
 
 describe('externalHandling', () => {
   it('opens web and mail links, asks for links of other applications, refuses the others', () => {
@@ -61,5 +61,36 @@ describe('isPermissionGranted', () => {
     expect(isPermissionGranted('notifications', 'https://example.com', 'http://127.0.0.1:6731', devtools)).toBe(false)
     expect(isPermissionGranted('notifications', 'http://127.0.0.1:6731', 'https://example.com', devtools)).toBe(false)
     expect(isPermissionGranted('notifications', null, null, devtools)).toBe(false)
+  })
+})
+
+describe('waitingCountOf', () => {
+  it('takes whole numbers from 0 to the largest one allowed', () => {
+    for (const count of [0, 1, 62, MAX_WAITING]) {
+      expect(waitingCountOf(count)).toBe(count)
+    }
+  })
+
+  it('refuses anything else', () => {
+    for (const value of [undefined, null, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_WAITING + 1, '3', 3n, {}, [3], true]) {
+      expect(waitingCountOf(value)).toBeNull()
+    }
+  })
+})
+
+describe('waitingGrew', () => {
+  const before = new Map([['a', 1], ['b', 0]])
+
+  it('tells that a tab waits for more, even when another waits for less and the total stays the same', () => {
+    expect(waitingGrew(before, [{ key: 'a', waiting: 0 }, { key: 'b', waiting: 1 }])).toBe(true)
+    expect(waitingGrew(before, [{ key: 'a', waiting: 2 }, { key: 'b', waiting: 0 }])).toBe(true)
+    expect(waitingGrew(before, [{ key: 'a', waiting: 1 }, { key: 'c', waiting: 1 }])).toBe(true)
+  })
+
+  it('tells nothing grew when every tab waits for as much or less, or a tab is gone', () => {
+    expect(waitingGrew(before, [{ key: 'a', waiting: 1 }, { key: 'b', waiting: 0 }])).toBe(false)
+    expect(waitingGrew(before, [{ key: 'a', waiting: 0 }])).toBe(false)
+    expect(waitingGrew(before, [{ key: 'c', waiting: 0 }])).toBe(false)
+    expect(waitingGrew(new Map(), [])).toBe(false)
   })
 })

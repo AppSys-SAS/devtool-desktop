@@ -16,7 +16,10 @@ export default defineConfig({
     build: {
       externalizeDeps: false,
       rolldownOptions: {
-        input: { index: resolve(import.meta.dirname, 'src/preload/index.ts') },
+        input: {
+          'index': resolve(import.meta.dirname, 'src/preload/index.ts'),
+          'devtool-page': resolve(import.meta.dirname, 'src/preload/devtool-page.ts')
+        },
         output: { format: 'cjs', entryFileNames: '[name].cjs' }
       }
     }

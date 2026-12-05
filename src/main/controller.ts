@@ -511,11 +511,12 @@ export class Controller {
   }
 
   /**
-   * Sets the application badge to the total of the waiting actions last shown, unless it shows it already; run at each
-   * state sent and each discovery round, so that a badge set by other means is put back within a round.
+   * Sets the application badge to the total of the waiting actions of the views of the tabs, unless it shows it
+   * already; run at each state sent and each discovery round, so that a badge set by other means is put back within a
+   * round.
    */
   private applyBadge (): void {
-    const total = [...this._waitingByTab.values()].reduce((sum, waiting) => sum + waiting, 0)
+    const total = [...this._views.values()].reduce((sum, { view }) => sum + view.waiting, 0)
     if (badgeNeedsSetting(total, app.getBadgeCount())) {
       app.setBadgeCount(total)
     }

@@ -59,6 +59,16 @@ export function trayMenuItems (name: string, version: string, open: () => void, 
 }
 
 /**
+ * Gives what the tray menu shows of the tabs, to build the menu again only when it changes.
+ * @param tabs The tabs, in order.
+ * @param badges Whether the items show the number of waiting actions of their tab.
+ * @returns A key equal for two lists of tabs the menu shows alike.
+ */
+export function trayMenuKey (tabs: TrayTab[], badges: boolean): string {
+  return JSON.stringify(tabs.map(({ key, label, waiting }) => [key, label, badges ? waiting : null]))
+}
+
+/**
  * Draws the dot telling that actions wait in the top right corner of an icon, its edge smoothed.
  * @param bitmap The pixels of the icon, 4 bytes each in blue, green, red, alpha order, alpha premultiplied.
  * @param width Its width in pixels.
@@ -169,7 +179,7 @@ export class AppTray {
    */
   setTabs (tabs: TrayTab[]): void {
     this._tabs = tabs
-    const listed = JSON.stringify(tabs.map(({ key, label, waiting }) => [key, label, waiting]))
+    const listed = trayMenuKey(tabs, process.platform === 'darwin')
     if (listed !== this._listedTabs) {
       this._listedTabs = listed
       this.buildMenu()

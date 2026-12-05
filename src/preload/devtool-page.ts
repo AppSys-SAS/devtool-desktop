@@ -2,8 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { BADGE_CHANNEL } from '../shared/devtool-page'
 
 /**
- * Replaces the application badge of the page with one that reports to the application, in every frame, before any
- * script of the frame runs. The application keeps only what the main frame of a devtool reports.
+ * Replaces the application badge of the page, in every frame, before any script of the frame runs: the main frame
+ * reports it to the application, which keeps only what the main frame of a devtool reports, and the other frames set
+ * nothing.
  * @param report Hands the value given to the badge to the application, 0 when it is cleared.
  */
 function replaceAppBadge (report: (value: unknown) => void): void {
@@ -30,5 +31,5 @@ function replaceAppBadge (report: (value: unknown) => void): void {
 
 contextBridge.executeInMainWorld({
   func: replaceAppBadge,
-  args: [(value: unknown) => ipcRenderer.send(BADGE_CHANNEL, value)]
+  args: [process.isMainFrame ? (value: unknown) => ipcRenderer.send(BADGE_CHANNEL, value) : () => {}]
 })

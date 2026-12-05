@@ -1,5 +1,6 @@
 import http from 'node:http'
 import { type ElectronApplication, type Page, expect, test } from '@playwright/test'
+import { BADGE_CHANNEL } from '../../src/shared/devtool-page'
 import { type FakeDevtool, type Sandbox, appPage, assertPortsFree, createSandbox, devtoolPage, launchApp, startFakeDevtool, waitFor } from '../helpers'
 
 const FIRST_PORT = 17471
@@ -105,6 +106,16 @@ test('counts the waiting actions the main frame of each devtool publishes, on it
     expect(await badgeCount(electronApp)).toBe(3)
   }
 
+  await electronApp.evaluate(({ webContents }, { prefix, channel }) => {
+    const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(prefix))!
+    const reports: string[] = []
+    Object.assign(globalThis, { frameBadgeReports: reports })
+    contents.on('ipc-message', (event, name) => {
+      if (name === channel && event.senderFrame !== contents.mainFrame) {
+        reports.push(event.senderFrame?.url ?? 'gone')
+      }
+    })
+  }, { prefix: `http://127.0.0.1:${FIRST_PORT}`, channel: BADGE_CHANNEL })
   await first.evaluate(port => {
     const frame = document.createElement('iframe')
     frame.id = 'foreign'
@@ -114,6 +125,7 @@ test('counts the waiting actions the main frame of each devtool publishes, on it
   await expect.poll(() => first.frames().some(frame => frame.url().startsWith(`http://127.0.0.1:${FRAME_PORT}/`))).toBe(true)
   const foreign = first.frames().find(frame => frame.url().startsWith(`http://127.0.0.1:${FRAME_PORT}/`))!
   await expect.poll(() => foreign.title()).toBe('published')
+  expect(await electronApp.evaluate(() => (globalThis as unknown as { frameBadgeReports: string[] }).frameBadgeReports)).toEqual([])
   for (const invalid of [-1, 1.5, '4', undefined]) {
     await setBadge(first, invalid)
   }

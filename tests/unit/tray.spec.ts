@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { paintWaitingDot, trayIconFile, trayIconsFolder, trayMenuItems } from '../../src/main/tray'
+import { type TrayTab, paintWaitingDot, trayIconFile, trayIconsFolder, trayMenuItems, trayMenuKey } from '../../src/main/tray'
 
 vi.mock('electron', () => ({}))
 
@@ -59,6 +59,26 @@ describe('trayMenuItems', () => {
     expect(second).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
     expect(trayMenuItems('Devtool Desktop', '1.2.3', vi.fn(), [], tabs, false)[2]?.badge).toBeUndefined()
+  })
+})
+
+describe('trayMenuKey', () => {
+  /**
+   * Gives a tab of the tray menu.
+   * @param label Its label.
+   * @param waiting Its number of waiting actions.
+   * @returns The tab.
+   */
+  const tab = (label: string, waiting: number): TrayTab => ({ key: label, label, waiting, open: vi.fn() })
+
+  it('changes with the numbers only when the menu shows them', () => {
+    expect(trayMenuKey([tab('Acme', 1)], false)).toBe(trayMenuKey([tab('Acme', 3)], false))
+    expect(trayMenuKey([tab('Acme', 1)], true)).not.toBe(trayMenuKey([tab('Acme', 3)], true))
+  })
+
+  it('changes with the tabs and their labels', () => {
+    expect(trayMenuKey([tab('Acme', 0)], false)).not.toBe(trayMenuKey([tab('Shop', 0)], false))
+    expect(trayMenuKey([tab('Acme', 0)], false)).not.toBe(trayMenuKey([tab('Acme', 0), tab('Shop', 0)], false))
   })
 })
 

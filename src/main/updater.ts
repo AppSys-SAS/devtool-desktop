@@ -1,9 +1,13 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import type { UpdateCheckResult, UpdateInfo } from 'electron-updater'
+import type { UpdateState } from '../shared/api'
 import { runProcess } from './process'
 
 /** Interval between two checks for a new version. */
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+
+/** Longest wait for the answer of a check asked by the person. */
+export const MANUAL_CHECK_TIMEOUT_MS = 60_000
 
 /** The page of the latest release of the application. */
 export const LATEST_RELEASE_URL = 'https://github.com/AppSys-SAS/devtool-desktop/releases/latest'
@@ -11,15 +15,17 @@ export const LATEST_RELEASE_URL = 'https://github.com/AppSys-SAS/devtool-desktop
 /** Longest wait for the signature of the application. */
 const CODESIGN_TIMEOUT_MS = 5000
 
-/**
- * Where an update of the application stands: none found, one being downloaded, one ready to install on a restart, or one
- * that cannot be installed here and is to be downloaded by hand.
- */
-export type UpdateState =
-  | { kind: 'none' }
-  | { kind: 'downloading', version: string }
-  | { kind: 'ready', version: string }
-  | { kind: 'manual', version: string }
+/** What a check asked by the person found: where the update stands, `none` when up to date, or why it failed. */
+export type CheckOutcome = UpdateState | { kind: 'failed', reason: string }
+
+/** The message telling the person what a check found. */
+export interface UpdateReport {
+  type: 'info' | 'error'
+  message: string
+  detail: string
+  /** The buttons, the last one closing the message, the first one doing what a version ready or to download offers. */
+  buttons: string[]
+}
 
 /** What the updater of electron-updater offers that the application uses. */
 export interface UpdateSource {
@@ -78,10 +84,41 @@ export function updateMenuItems (state: UpdateState, actions: UpdateActions): Me
 }
 
 /**
+ * Words the message telling the person what a check found.
+ * @param outcome What the check found.
+ * @param name The name of the application.
+ * @param version The version running.
+ * @returns The message.
+ */
+export function updateReport (outcome: CheckOutcome, name: string, version: string): UpdateReport {
+  switch (outcome.kind) {
+    case 'none':
+      return { type: 'info', message: `${name} is up to date`, detail: `Version ${version} is the latest version.`, buttons: ['OK'] }
+    case 'downloading':
+      return { type: 'info', message: `Version ${outcome.version} is being downloaded`, detail: 'The download button of the tab strip turns green once it can be installed.', buttons: ['OK'] }
+    case 'ready':
+      return { type: 'info', message: `Version ${outcome.version} is ready to install`, detail: `Restart ${name} to update.`, buttons: ['Restart', 'Later'] }
+    case 'manual':
+      return { type: 'info', message: `Version ${outcome.version} is available`, detail: 'Download it from its release page.', buttons: ['Download', 'Later'] }
+    case 'failed':
+      return { type: 'error', message: `${name} could not check for updates`, detail: outcome.reason, buttons: ['OK'] }
+  }
+}
+
+/**
+ * Gives the first line of the message of an error, the rest of which may hold technical details such as headers.
+ * @param error The error.
+ * @returns The line.
+ */
+function firstLine (error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).split('\n', 1)[0]!
+}
+
+/**
  * Keeps the application up to date from its releases: checks at start and then at an interval, lets the source download
  * a new version in the background, and tells where the update stands. A version the application cannot install, or
  * fails to install before quitting, is offered for download instead; a failed check or download is tried again at the
- * next interval.
+ * next interval. The person may also check at any time.
  * The source logs its own errors.
  */
 export class AppUpdater {
@@ -91,7 +128,8 @@ export class AppUpdater {
 
   private _state: UpdateState = { kind: 'none' }
 
-  private _checking = false
+  /** The check running, kept until the download of the version it found ends. */
+  private _request: Promise<UpdateCheckResult | null> | null = null
 
   private _timer: NodeJS.Timeout | null = null
 
@@ -157,6 +195,48 @@ export class AppUpdater {
   }
 
   /**
+   * Does what was offered to the person, while the update still stands there: restarts on a version ready, or opens the
+   * page of a version to download.
+   * @param download Opens the page where the new version can be downloaded.
+   * @param offered What was offered: `ready` to restart, `manual` to download.
+   */
+  apply (download: () => void, offered: 'ready' | 'manual'): void {
+    if (this._state.kind !== offered) {
+      return
+    }
+    if (offered === 'ready') {
+      this.install()
+    } else {
+      download()
+    }
+  }
+
+  /**
+   * Checks for a new version at once, joining the check running if any, and tells what it found. A version found already
+   * is told as it stands without asking the source again, which would download it anew.
+   * @returns What the check found, never rejecting.
+   */
+  async checkNow (): Promise<CheckOutcome> {
+    if (this._disposed || this._state.kind !== 'none') {
+      return this._state
+    }
+    let timer: NodeJS.Timeout | undefined
+    try {
+      await Promise.race([
+        this.request(),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('The update server did not answer.')), MANUAL_CHECK_TIMEOUT_MS)
+        })
+      ])
+    } catch (error) {
+      return { kind: 'failed', reason: firstLine(error) }
+    } finally {
+      clearTimeout(timer)
+    }
+    return this._state
+  }
+
+  /**
    * Stops checking for new versions, for good.
    */
   dispose (): void {
@@ -168,20 +248,34 @@ export class AppUpdater {
   }
 
   /**
-   * Asks the source for a new version and waits for its download, unless a check is running or a version was found
-   * already: one being downloaded, ready, or offered for download, whose page always shows the latest release.
+   * Asks the source for a new version, unless a check is running or a version was found already: one being downloaded,
+   * ready, or offered for download, whose page always shows the latest release.
    */
   private check (): void {
-    if (this._disposed || this._checking || this._state.kind !== 'none') {
+    if (this._disposed || this._request || this._state.kind !== 'none') {
       return
     }
-    this._checking = true
-    this._source.checkForUpdates()
+    this.request().catch(() => undefined)
+  }
+
+  /**
+   * Gives the check running, else asks the source for a new version, the check being held until the download of the
+   * version found ends.
+   * @returns The check, rejecting when it fails.
+   */
+  private request (): Promise<UpdateCheckResult | null> {
+    if (this._request) {
+      return this._request
+    }
+    const request = this._source.checkForUpdates()
+    this._request = request
+    request
       .then(async result => result?.downloadPromise)
       .catch(() => undefined)
       .finally(() => {
-        this._checking = false
+        this._request = null
       })
+    return request
   }
 
   /**

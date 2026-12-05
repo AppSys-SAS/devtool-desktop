@@ -56,7 +56,8 @@ on macOS, Windows (with WSL) and Linux.
   an icon in the macOS menu bar or the notification area of Windows and Linux.
 - **Waiting actions** - What a devtool waits for you to answer (agent requests, secrets to type) shows on its tab, on
   the application badge and on the icon of the menu bar or the notification area.
-- **Updates itself** - New versions are downloaded from the releases of this repository and installed on a restart.
+- **Updates itself** - New versions are downloaded from the releases of this repository and installed on a restart, a
+  button of the tab strip showing when one is found.
 
 ## Install
 
@@ -88,6 +89,11 @@ installed when the application quits. A failed check or download shows nothing a
 install that fails before the application quits, such as a refused administrator password for a `.deb`, is offered as
 Download `<version>`, which opens the latest release in your browser, and is tried again when the application quits. A
 version that is still not installed is found again at the next start.
+
+While a new version is found, a download button at the right end of the tab strip tells the same: grey while it
+downloads, green once it can be installed with a restart or downloaded from the latest release, which a click does.
+Check for Updates... in the application menu (the Help menu on Windows and Linux) and in the menu of the icon looks
+for a new version at once and tells what it found.
 
 - Windows: the installer of the new version runs, then the application starts again.
 - Linux: the AppImage is replaced by the new one; a `.deb` is installed with `dpkg`, which asks for your administrator

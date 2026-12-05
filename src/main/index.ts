@@ -8,9 +8,9 @@ import { Discovery } from './discovery'
 import { type HostSource, LocalHostSource, WslHostSource } from './hosts'
 import { LauncherService } from './launchers/service'
 import { configFile, instancesFolder, stateFolder } from './paths'
-import { denyPermissions, grantDevtoolPermissions, openExternal } from './security'
+import { denyPermissions, grantDevtoolPermissions } from './security'
 import { AppTray, addDockItem, trayIconsFolder } from './tray'
-import { AppUpdater, LATEST_RELEASE_URL, installsUpdates } from './updater'
+import { AppUpdater, installsUpdates } from './updater'
 import { WindowState } from './window-state'
 import { WslClient } from './wsl'
 
@@ -64,7 +64,8 @@ async function main (): Promise<void> {
     quitting = true
   })
   const tray = new AppTray(trayIconsFolder(mainFolder), () => window.reveal())
-  controller = new Controller({ window, discovery, launchers, windowState, session: devtoolSession, devtoolPreload: devtoolPreloadPath(mainFolder), tray })
+  const updater = app.isPackaged ? new AppUpdater(electronUpdater.autoUpdater, installs, () => controller?.showUpdate()) : null
+  controller = new Controller({ window, discovery, launchers, windowState, session: devtoolSession, devtoolPreload: devtoolPreloadPath(mainFolder), tray, updater })
   const attached = controller
   grantDevtoolPermissions(devtoolSession, () => attached.devtoolOrigins())
   attached.attach()
@@ -74,12 +75,6 @@ async function main (): Promise<void> {
   })
   if (process.platform === 'darwin') {
     addDockItem(window.window, () => window.reveal())
-  }
-  let updater: AppUpdater | null = null
-  if (app.isPackaged) {
-    updater = new AppUpdater(electronUpdater.autoUpdater, installs, current => {
-      tray.setUpdateItems(current.menuItems(() => openExternal(LATEST_RELEASE_URL)))
-    })
   }
 
   app.on('second-instance', () => window.reveal())

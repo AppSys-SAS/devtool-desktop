@@ -11,10 +11,11 @@ import { probeIdentity } from './identity'
 import { isSameDevtool } from './instances'
 import type { LogFollower } from './launchers/logs'
 import { type LauncherService, carryMatches } from './launchers/service'
-import { type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
+import { CHECK_FOR_UPDATES_LABEL, type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
 import { badgeNeedsSetting, externalHandling, originOf, rateLimit, waitingGrew } from './policy'
 import { openExternal } from './security'
 import type { AppTray } from './tray'
+import { type AppUpdater, LATEST_RELEASE_URL, updateReport } from './updater'
 import type { WindowState } from './window-state'
 
 /** Longest link of another application shown to the person, a longer one being dropped. */
@@ -37,6 +38,15 @@ export interface ControllerParts {
   /** Preload script of the devtool pages. */
   devtoolPreload: string
   tray: AppTray
+  /** Keeps the application up to date, null where updates are not checked. */
+  updater: AppUpdater | null
+}
+
+/**
+ * Opens the page where the new version of the application can be downloaded.
+ */
+function openLatestRelease (): void {
+  openExternal(LATEST_RELEASE_URL)
 }
 
 /**
@@ -103,6 +113,9 @@ export class Controller {
 
   /** Whether a link of another application waits for the answer of the person. */
   private _askingLink = false
+
+  /** Whether a check for updates asked by the person runs or shows what it found. */
+  private _checkingUpdates = false
 
   /** Until when the links of other applications of a devtool the person refused one of are dropped, by devtool key. */
   private readonly _mutedDevtools = new Map<string, number>()
@@ -216,6 +229,61 @@ export class Controller {
     }
     this.handleIpc()
     Menu.setApplicationMenu(applicationMenu(this.menuActions()))
+    this.showUpdate()
+  }
+
+  /**
+   * Shows where the update of the application stands: in the tray menu, with the item checking for updates, and in the
+   * window.
+   */
+  showUpdate (): void {
+    const { updater, tray } = this._parts
+    if (!updater) {
+      return
+    }
+    tray.setUpdateItems([
+      ...updater.menuItems(openLatestRelease),
+      { label: CHECK_FOR_UPDATES_LABEL, click: () => void this.checkForUpdates() }
+    ])
+    this.broadcast()
+  }
+
+  /**
+   * Checks for updates at once and tells the person what was found, in a message over the window, shown in front first,
+   * whose first button does what the update offers, while it still stands there. One check at a time, a check asked
+   * meanwhile being dropped.
+   * @returns Resolves once the message is closed, never rejecting.
+   */
+  private async checkForUpdates (): Promise<void> {
+    const { updater } = this._parts
+    if (!updater || this._checkingUpdates) {
+      return
+    }
+    this._checkingUpdates = true
+    try {
+      const outcome = await updater.checkNow()
+      const report = updateReport(outcome, app.name, app.getVersion())
+      const { window } = this._parts.window
+      if (window.isDestroyed()) {
+        return
+      }
+      this._parts.window.reveal()
+      const answer = await dialog.showMessageBox(window, {
+        type: report.type,
+        message: report.message,
+        detail: report.detail,
+        buttons: report.buttons,
+        defaultId: 0,
+        cancelId: report.buttons.length - 1
+      })
+      if ((outcome.kind === 'ready' || outcome.kind === 'manual') && answer.response === 0) {
+        updater.apply(openLatestRelease, outcome.kind)
+      }
+    } catch {
+      return
+    } finally {
+      this._checkingUpdates = false
+    }
   }
 
   /**
@@ -272,7 +340,8 @@ export class Controller {
       configErrors: this._parts.launchers.config.problems.length,
       titleBar: this._parts.window.titleBar(),
       chrome: this.chrome(),
-      navigation: this.shownView()?.navigation ?? { back: false, forward: false }
+      navigation: this.shownView()?.navigation ?? { back: false, forward: false },
+      update: this._parts.updater?.state ?? { kind: 'none' }
     }
   }
 
@@ -667,6 +736,14 @@ export class Controller {
    */
   private menuActions (): MenuActions {
     return {
+      ...(this._parts.updater
+        ? {
+            /**
+             * Checks for updates at once and tells what was found.
+             */
+            checkForUpdates: () => void this.checkForUpdates()
+          }
+        : {}),
       /**
        * Reloads the page of the selected tab.
        */
@@ -788,6 +865,11 @@ export class Controller {
         return { saved: false, problems: [{ path: '', message: 'The settings sent are malformed.' }] }
       }
       return launchers.save(drafts, stamp)
+    })
+    handle(CHANNELS.applyUpdate, offered => {
+      if (offered === 'ready' || offered === 'manual') {
+        this._parts.updater?.apply(openLatestRelease, offered)
+      }
     })
     handle(CHANNELS.openConfigFile, async () => {
       const file = launchers.config.file

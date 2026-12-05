@@ -11,7 +11,7 @@ files:
   - package.json
   - '!**/*.map'
 asar: true
-afterPack: build/ad-hoc-sign.mjs
+afterPack: build/sign.mjs
 publish:
   provider: github
   owner: AppSys-SAS

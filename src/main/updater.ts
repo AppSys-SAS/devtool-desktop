@@ -41,8 +41,10 @@ export interface UpdateActions {
 }
 
 /**
- * Tells whether the running application can install its updates. macOS installs an update only for an application
- * signed with a certificate, which its signature names the team of; the other systems install any.
+ * Tells whether the running application can install its updates. macOS installs an update only when it satisfies the
+ * designated requirement of the application, which a new version can do only when that requirement names an identity,
+ * such as a certificate, rather than the hash of this very build, as an ad hoc signature does; the other systems
+ * install any.
  * @param platform The system.
  * @param executable The executable of the application.
  * @param codesign The program reading the signature on macOS.
@@ -52,8 +54,8 @@ export async function installsUpdates (platform: NodeJS.Platform, executable: st
   if (platform !== 'darwin') {
     return true
   }
-  const result = await runProcess(codesign, ['--display', '--verbose=2', executable], { timeoutMs: CODESIGN_TIMEOUT_MS })
-  return result.code === 0 && /^TeamIdentifier=(?!not set$).+$/m.test(result.stderr.toString())
+  const result = await runProcess(codesign, ['--display', '--requirements', '-', executable], { timeoutMs: CODESIGN_TIMEOUT_MS })
+  return result.code === 0 && /^designated => (?!cdhash )\S/m.test(result.stdout.toString())
 }
 
 /**

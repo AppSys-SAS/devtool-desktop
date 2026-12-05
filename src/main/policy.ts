@@ -139,6 +139,17 @@ export function waitingGrew (before: ReadonlyMap<string, number>, tabs: readonly
 }
 
 /**
+ * Tells whether the application badge must be set to the total of the waiting actions: always for a total of 0, as a
+ * badge showing a mark without a number reads as 0, else when it shows another number.
+ * @param total The total of the waiting actions.
+ * @param shown The number the application badge shows.
+ * @returns True when the badge must be set.
+ */
+export function badgeNeedsSetting (total: number, shown: number): boolean {
+  return total === 0 || shown !== total
+}
+
+/**
  * Tells whether a devtool page gets a permission.
  * @param permission The permission.
  * @param origin The origin of the frame asking.

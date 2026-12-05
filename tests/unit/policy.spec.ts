@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_WAITING, externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit, waitingCountOf, waitingGrew } from '../../src/main/policy'
+import { MAX_WAITING, badgeNeedsSetting, externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit, waitingCountOf, waitingGrew } from '../../src/main/policy'
 
 describe('externalHandling', () => {
   it('opens web and mail links, asks for links of other applications, refuses the others', () => {
@@ -75,6 +75,19 @@ describe('waitingCountOf', () => {
     for (const value of [undefined, null, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_WAITING + 1, '3', 3n, {}, [3], true]) {
       expect(waitingCountOf(value)).toBeNull()
     }
+  })
+})
+
+describe('badgeNeedsSetting', () => {
+  it('sets the badge when it shows another number than a positive total', () => {
+    expect(badgeNeedsSetting(3, 9)).toBe(true)
+    expect(badgeNeedsSetting(3, 0)).toBe(true)
+    expect(badgeNeedsSetting(3, 3)).toBe(false)
+  })
+
+  it('always clears the badge for a total of 0, a mark without a number reading as 0', () => {
+    expect(badgeNeedsSetting(0, 0)).toBe(true)
+    expect(badgeNeedsSetting(0, 9)).toBe(true)
   })
 })
 

@@ -59,6 +59,16 @@ export function trayMenuItems (name: string, version: string, open: () => void, 
 }
 
 /**
+ * Tells whether menu items can show a badge, as macOS does from version 14.
+ * @param platform The system.
+ * @param systemVersion The version of the system, such as `14.4.1`.
+ * @returns True when they can.
+ */
+export function menuBadgesShown (platform: NodeJS.Platform, systemVersion: string): boolean {
+  return platform === 'darwin' && Number.parseInt(systemVersion, 10) >= 14
+}
+
+/**
  * Gives what the tray menu shows of the tabs, to build the menu again only when it changes.
  * @param tabs The tabs, in order.
  * @param badges Whether the items show the number of waiting actions of their tab.
@@ -157,6 +167,9 @@ export class AppTray {
 
   private _icons: TrayIcons
 
+  /** Whether the menu items can show the number of waiting actions of their tab. */
+  private readonly _menuBadges = menuBadgesShown(process.platform, process.getSystemVersion())
+
   /**
    * Shows the icon and its menu.
    * @param folder The folder of the tray icons.
@@ -190,7 +203,7 @@ export class AppTray {
    */
   setTabs (tabs: TrayTab[]): void {
     this._tabs = tabs
-    const listed = trayMenuKey(tabs, process.platform === 'darwin')
+    const listed = trayMenuKey(tabs, this._menuBadges)
     if (listed !== this._listedTabs) {
       this._listedTabs = listed
       this.buildMenu()
@@ -235,7 +248,7 @@ export class AppTray {
     if (this._tray.isDestroyed()) {
       return
     }
-    this._tray.setContextMenu(Menu.buildFromTemplate(trayMenuItems(app.name, app.getVersion(), this._open, this._updateItems, this._tabs, process.platform === 'darwin')))
+    this._tray.setContextMenu(Menu.buildFromTemplate(trayMenuItems(app.name, app.getVersion(), this._open, this._updateItems, this._tabs, this._menuBadges)))
   }
 
   /**

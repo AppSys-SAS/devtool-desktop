@@ -12,7 +12,7 @@ import { isSameDevtool } from './instances'
 import type { LogFollower } from './launchers/logs'
 import { type LauncherService, carryMatches } from './launchers/service'
 import { type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
-import { externalHandling, originOf, waitingGrew } from './policy'
+import { badgeNeedsSetting, externalHandling, originOf, waitingGrew } from './policy'
 import { openExternal } from './security'
 import type { AppTray } from './tray'
 import type { WindowState } from './window-state'
@@ -174,7 +174,10 @@ export class Controller {
   attach (): void {
     const { window, discovery, launchers, windowState } = this._parts
     discovery.on('change', () => this.sync())
-    discovery.on('round', () => this.retryFailedViews())
+    discovery.on('round', () => {
+      this.retryFailedViews()
+      this.applyBadge()
+    })
     launchers.on('change', () => this.sync())
     launchers.on('started', slug => {
       if (this._logsSlug === slug) {
@@ -476,9 +479,9 @@ export class Controller {
   }
 
   /**
-   * Shows the waiting actions of the tabs: their total on the application badge, set again whenever it shows another
-   * number, each tab in the tray menu, and, once a tab waits for more while the window is not focused, a single bounce
-   * of the dock icon on macOS or a flash of the window elsewhere, stopped there when nothing waits any more.
+   * Shows the waiting actions of the tabs: their total on the application badge, each tab in the tray menu, and, once
+   * a tab waits for more while the window is not focused, a single bounce of the dock icon on macOS or a flash of the
+   * window elsewhere, stopped there when nothing waits any more.
    * @param tabs The tabs.
    */
   private showWaiting (tabs: TabState[]): void {
@@ -494,9 +497,7 @@ export class Controller {
     const grew = waitingGrew(this._waitingByTab, tabs)
     const cleared = total === 0 && [...this._waitingByTab.values()].some(waiting => waiting > 0)
     this._waitingByTab = new Map(tabs.map(tab => [tab.key, tab.waiting]))
-    if (app.getBadgeCount() !== total) {
-      app.setBadgeCount(total)
-    }
+    this.applyBadge()
     if (cleared && process.platform !== 'darwin') {
       window.window.flashFrame(false)
     }
@@ -506,6 +507,17 @@ export class Controller {
       } else {
         window.window.flashFrame(true)
       }
+    }
+  }
+
+  /**
+   * Sets the application badge to the total of the waiting actions last shown, unless it shows it already; run at each
+   * state sent and each discovery round, so that a badge set by other means is put back within a round.
+   */
+  private applyBadge (): void {
+    const total = [...this._waitingByTab.values()].reduce((sum, waiting) => sum + waiting, 0)
+    if (badgeNeedsSetting(total, app.getBadgeCount())) {
+      app.setBadgeCount(total)
     }
   }
 

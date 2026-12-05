@@ -21,6 +21,18 @@ async function badgeCount (electronApp: ElectronApplication): Promise<number> {
 }
 
 /**
+ * Sets the application badge the way a frame without the preload would, then waits for the application to put back
+ * the total within a discovery round, nothing else happening meanwhile.
+ * @param electronApp The application.
+ * @param total The total of the waiting actions.
+ */
+async function expectBadgePutBack (electronApp: ElectronApplication, total: number): Promise<void> {
+  await electronApp.evaluate(({ app }) => app.setBadgeCount(9))
+  expect(await badgeCount(electronApp)).toBe(9)
+  await expect.poll(() => badgeCount(electronApp), { timeout: 12_000 }).toBe(total)
+}
+
+/**
  * Waits for the page of a devtool to be open in its view.
  * @param electronApp The application.
  * @param port The port of the devtool.
@@ -109,6 +121,7 @@ test('counts the waiting actions the main frame of each devtool publishes, on it
   await expect(firstPill).toHaveText('3')
   if (badgeShown) {
     expect(await badgeCount(electronApp)).toBe(3)
+    await expectBadgePutBack(electronApp, 3)
   }
 
   fakes.push(await startFakeDevtool(sandbox, SECOND_PORT, 'second', 'Second Devtool'))
@@ -140,5 +153,6 @@ test('counts the waiting actions the main frame of each devtool publishes, on it
   await expect(firstPill).toHaveCount(0)
   if (badgeShown) {
     await expect.poll(() => badgeCount(electronApp)).toBe(0)
+    await expectBadgePutBack(electronApp, 0)
   }
 })

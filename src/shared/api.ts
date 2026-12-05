@@ -81,6 +81,16 @@ export interface TabNavigation {
   forward: boolean
 }
 
+/**
+ * Where an update of the application stands: none found, one being downloaded, one ready to install on a restart, or one
+ * that cannot be installed here and is to be downloaded by hand.
+ */
+export type UpdateState =
+  | { kind: 'none' }
+  | { kind: 'downloading', version: string }
+  | { kind: 'ready', version: string }
+  | { kind: 'manual', version: string }
+
 /** Everything the window shows. */
 export interface UiState {
   tabs: TabState[]
@@ -94,6 +104,8 @@ export interface UiState {
   chrome: ChromeColors | null
   /** Where the devtool page shown can go in its history, nowhere when the window shows its own interface. */
   navigation: TabNavigation
+  /** Where the update of the application stands. */
+  update: UpdateState
 }
 
 /** Ports of a devtool, appended to its command. */
@@ -184,6 +196,8 @@ export interface DesktopApi {
   stopLogs: () => Promise<void>
   /** Calls the listener with each chunk of the log followed; returns the function stopping it. */
   onLogs: (listener: (chunk: LogChunk) => void) => () => void
+  /** Does what was offered while the update still stands there: restarts on a version ready, or opens the page of a version to download. */
+  applyUpdate: (offered: 'ready' | 'manual') => Promise<void>
 }
 
 /** Names of the IPC channels between the preload and the main process. */
@@ -204,5 +218,6 @@ export const CHANNELS = {
   openConfigFile: 'config:open-file',
   followLogs: 'logs:follow',
   stopLogs: 'logs:stop',
-  logs: 'logs:chunk'
+  logs: 'logs:chunk',
+  applyUpdate: 'update:apply'
 } as const

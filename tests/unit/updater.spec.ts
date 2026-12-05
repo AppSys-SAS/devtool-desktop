@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { UpdateCheckResult, UpdateInfo } from 'electron-updater'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AppUpdater, UPDATE_CHECK_INTERVAL_MS, type UpdateState, installsUpdates, updateMenuItems } from '../../src/main/updater'
+import { AppUpdater, MANUAL_CHECK_TIMEOUT_MS, UPDATE_CHECK_INTERVAL_MS, installsUpdates, updateMenuItems, updateReport } from '../../src/main/updater'
+import type { UpdateState } from '../../src/shared/api'
 
 /** A version found by a check. */
 const FOUND: UpdateInfo = { version: '1.2.0', files: [], path: '', sha512: '', releaseDate: '' }
@@ -21,15 +22,30 @@ class FakeSource extends EventEmitter {
   /** Settles the pending check. */
   private _settle: ((result: UpdateCheckResult | null) => void) | null = null
 
+  /** Fails the pending check. */
+  private _fail: ((error: Error) => void) | null = null
+
   /**
-   * Starts a check that stays pending until the test settles it.
+   * Starts a check that stays pending until the test settles or fails it.
    * @returns Resolves with what the test settles it with.
    */
   async checkForUpdates (): Promise<UpdateCheckResult | null> {
     this.checks++
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       this._settle = resolve
+      this._fail = reject
     })
+  }
+
+  /**
+   * Fails the pending check, as the source does after emitting the error.
+   * @param error Why it failed.
+   */
+  fail (error: Error): void {
+    this.emit('error', error)
+    this._fail?.(error)
+    this._settle = null
+    this._fail = null
   }
 
   /**
@@ -46,7 +62,16 @@ class FakeSource extends EventEmitter {
   settle (result: UpdateCheckResult | null = null): void {
     this._settle?.(result)
     this._settle = null
+    this._fail = null
   }
+}
+
+/**
+ * Gives what a check finding a version answers, its download still running.
+ * @returns The result of the check.
+ */
+function found (): UpdateCheckResult {
+  return { isUpdateAvailable: true, updateInfo: FOUND, versionInfo: FOUND, downloadPromise: new Promise(() => {}) }
 }
 
 let source: FakeSource
@@ -64,7 +89,7 @@ async function flush (): Promise<void> {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
   source = new FakeSource()
   states = []
   updater = new AppUpdater(source, true, current => states.push(current.state))
@@ -90,6 +115,16 @@ describe('updateMenuItems', () => {
     expect(manual?.label).toBe('Download 1.2.0')
     manual?.click?.({} as Electron.MenuItem, undefined, {})
     expect(actions.download).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('updateReport', () => {
+  it('tells up to date, a version being downloaded or failing, and offers to act on a version ready or to download', () => {
+    expect(updateReport({ kind: 'none' }, 'Acme', '1.1.0')).toEqual({ type: 'info', message: 'Acme is up to date', detail: 'Version 1.1.0 is the latest version.', buttons: ['OK'] })
+    expect(updateReport({ kind: 'downloading', version: '1.2.0' }, 'Acme', '1.1.0')).toEqual({ type: 'info', message: 'Version 1.2.0 is being downloaded', detail: 'The download button of the tab strip turns green once it can be installed.', buttons: ['OK'] })
+    expect(updateReport({ kind: 'ready', version: '1.2.0' }, 'Acme', '1.1.0')).toEqual({ type: 'info', message: 'Version 1.2.0 is ready to install', detail: 'Restart Acme to update.', buttons: ['Restart', 'Later'] })
+    expect(updateReport({ kind: 'manual', version: '1.2.0' }, 'Acme', '1.1.0')).toEqual({ type: 'info', message: 'Version 1.2.0 is available', detail: 'Download it from its release page.', buttons: ['Download', 'Later'] })
+    expect(updateReport({ kind: 'failed', reason: 'net::ERR_INTERNET_DISCONNECTED' }, 'Acme', '1.1.0')).toEqual({ type: 'error', message: 'Acme could not check for updates', detail: 'net::ERR_INTERNET_DISCONNECTED', buttons: ['OK'] })
   })
 })
 
@@ -233,5 +268,100 @@ describe('AppUpdater', () => {
     source.emit('update-available', FOUND)
     expect(source.checks).toBe(1)
     expect(states).toEqual([])
+  })
+
+  it('does what was offered only while the update still stands there: installs a version ready, opens the page of one to download', () => {
+    const download = vi.fn()
+    updater.apply(download, 'ready')
+    updater.apply(download, 'manual')
+    source.emit('update-available', FOUND)
+    updater.apply(download, 'ready')
+    updater.apply(download, 'manual')
+    expect(source.installs).toBe(0)
+    expect(download).not.toHaveBeenCalled()
+
+    source.emit('update-downloaded', FOUND)
+    updater.apply(download, 'manual')
+    expect(download).not.toHaveBeenCalled()
+    updater.apply(download, 'ready')
+    expect(source.installs).toBe(1)
+
+    source.emit('error', new Error('Code signature did not pass validation'))
+    updater.apply(download, 'ready')
+    expect(source.installs).toBe(1)
+    updater.apply(download, 'manual')
+    expect(download).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks at once when asked, out of the interval, and tells up to date when nothing is found', async () => {
+    updater.start()
+    source.settle()
+    await flush()
+
+    const outcome = updater.checkNow()
+    expect(source.checks).toBe(2)
+    source.emit('update-not-available')
+    source.settle({ isUpdateAvailable: false, updateInfo: FOUND, versionInfo: FOUND })
+    expect(await outcome).toEqual({ kind: 'none' })
+  })
+
+  it('tells the version a check asked finds, without waiting for its download', async () => {
+    const outcome = updater.checkNow()
+    source.emit('update-available', FOUND)
+    source.settle(found())
+    expect(await outcome).toEqual({ kind: 'downloading', version: '1.2.0' })
+  })
+
+  it('joins the check running instead of asking the source again', async () => {
+    updater.start()
+    const outcome = updater.checkNow()
+    expect(source.checks).toBe(1)
+    source.emit('update-available', FOUND)
+    source.settle(found())
+    expect(await outcome).toEqual({ kind: 'downloading', version: '1.2.0' })
+  })
+
+  it('tells a version found already as it stands, without asking the source again', async () => {
+    updater.start()
+    source.emit('update-available', FOUND)
+    source.settle(found())
+    await flush()
+    expect(await updater.checkNow()).toEqual({ kind: 'downloading', version: '1.2.0' })
+    source.emit('update-downloaded', FOUND)
+    expect(await updater.checkNow()).toEqual({ kind: 'ready', version: '1.2.0' })
+    source.emit('error', new Error('Code signature did not pass validation'))
+    expect(await updater.checkNow()).toEqual({ kind: 'manual', version: '1.2.0' })
+    expect(source.checks).toBe(1)
+  })
+
+  it('tells the first line of the error of a failed check, and checks again at the next interval', async () => {
+    updater.start()
+    source.settle()
+    await flush()
+
+    const outcome = updater.checkNow()
+    source.fail(new Error('404 Not Found\nHeaders: {"server": "github.com"}'))
+    expect(await outcome).toEqual({ kind: 'failed', reason: '404 Not Found' })
+    expect(updater.state).toEqual({ kind: 'none' })
+    await flush()
+    vi.advanceTimersByTime(UPDATE_CHECK_INTERVAL_MS)
+    expect(source.checks).toBe(3)
+  })
+
+  it('stops waiting for a server that does not answer, and still takes its answer later', async () => {
+    const outcome = updater.checkNow()
+    vi.advanceTimersByTime(MANUAL_CHECK_TIMEOUT_MS)
+    expect(await outcome).toEqual({ kind: 'failed', reason: 'The update server did not answer.' })
+    expect(vi.getTimerCount()).toBe(0)
+
+    source.emit('update-available', FOUND)
+    source.settle(found())
+    expect(updater.state).toEqual({ kind: 'downloading', version: '1.2.0' })
+  })
+
+  it('asks the source nothing once disposed', async () => {
+    updater.dispose()
+    expect(await updater.checkNow()).toEqual({ kind: 'none' })
+    expect(source.checks).toBe(0)
   })
 })

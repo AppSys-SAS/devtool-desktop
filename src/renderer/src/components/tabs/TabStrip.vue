@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, Settings } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
-import type { ChromeColors, TabNavigation, TabState, TitleBarLayout } from '../../../../shared/api'
+import type { ChromeColors, TabNavigation, TabState, TitleBarLayout, UpdateState } from '../../../../shared/api'
 import TabItem from './TabItem.vue'
+import UpdateButton from './UpdateButton.vue'
 
 const props = defineProps<{
   tabs: TabState[]
@@ -11,6 +12,7 @@ const props = defineProps<{
   settingsOpen: boolean
   chrome: ChromeColors | null
   navigation: TabNavigation
+  update: UpdateState
 }>()
 
 const emit = defineEmits<{
@@ -18,6 +20,7 @@ const emit = defineEmits<{
   menu: [key: string, x: number, y: number]
   settings: []
   navigate: [step: -1 | 1]
+  update: [offered: 'ready' | 'manual']
 }>()
 
 const tabList = useTemplateRef<HTMLElement>('tabList')
@@ -134,5 +137,10 @@ watch([() => props.selected, () => props.tabs.length], revealSelected, { flush: 
     >
       <Settings class="size-4" />
     </button>
+    <UpdateButton
+      v-if="update.kind !== 'none'"
+      :update="update"
+      @apply="offered => emit('update', offered)"
+    />
   </header>
 </template>

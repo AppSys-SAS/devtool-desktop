@@ -51,7 +51,8 @@ const api: DesktopApi = {
   openConfigFile: () => call(CHANNELS.openConfigFile),
   followLogs: slug => call(CHANNELS.followLogs, slug),
   stopLogs: () => call(CHANNELS.stopLogs),
-  onLogs: listener => subscribe<LogChunk>(CHANNELS.logs, listener)
+  onLogs: listener => subscribe<LogChunk>(CHANNELS.logs, listener),
+  applyUpdate: offered => call(CHANNELS.applyUpdate, offered)
 }
 
 contextBridge.exposeInMainWorld('desktop', api)

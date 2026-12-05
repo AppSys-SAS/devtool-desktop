@@ -8,7 +8,12 @@ export interface MenuActions {
   openSettings: () => void
   nextTab: (step: 1 | -1) => void
   selectTab: (index: number) => void
+  /** Checks for a new version of the application, absent where updates are not checked. */
+  checkForUpdates?: () => void
 }
+
+/** Label of the item checking for a new version of the application. */
+export const CHECK_FOR_UPDATES_LABEL = 'Check for Updates…'
 
 /** An action of the context menu of a tab. */
 export type TabAction = 'reload' | 'open' | 'copy' | 'stop' | 'restart' | 'logs'
@@ -48,17 +53,40 @@ export function tabMenu (hasLauncher: boolean, run: (action: TabAction) => void)
 }
 
 /**
- * Builds the application menu. Editing shortcuts are left to the pages outside macOS, where terminals use them.
+ * Builds the application menu. Editing shortcuts are left to the pages outside macOS, where terminals use them. The item
+ * checking for updates follows About in the macOS application menu, and is in a Help menu elsewhere.
  * @param actions The actions.
+ * @param platform The system.
  * @returns The menu.
  */
-export function applicationMenu (actions: MenuActions): Menu {
-  const mac = process.platform === 'darwin'
+export function applicationMenu (actions: MenuActions, platform: NodeJS.Platform = process.platform): Menu {
+  const mac = platform === 'darwin'
   const tabNumbers: MenuItemConstructorOptions[] = mac
     ? Array.from({ length: 9 }, (_, index) => ({ label: `Tab ${index + 1}`, accelerator: `Cmd+${index + 1}`, click: () => actions.selectTab(index) }))
     : []
+  const { checkForUpdates } = actions
+  const checkItems: MenuItemConstructorOptions[] = checkForUpdates
+    ? [{ id: 'check-for-updates', label: CHECK_FOR_UPDATES_LABEL, click: () => checkForUpdates() }]
+    : []
+  const appMenu: MenuItemConstructorOptions = checkItems.length
+    ? {
+        role: 'appMenu',
+        submenu: [
+          { role: 'about' },
+          ...checkItems,
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' }
+        ]
+      }
+    : { role: 'appMenu' }
   const template: MenuItemConstructorOptions[] = [
-    ...(mac ? [{ role: 'appMenu' } as const, { role: 'editMenu' } as const] : []),
+    ...(mac ? [appMenu, { role: 'editMenu' } as const] : []),
     {
       label: 'View',
       submenu: [
@@ -75,7 +103,8 @@ export function applicationMenu (actions: MenuActions): Menu {
         ...(mac ? [{ type: 'separator' } as const, { role: 'togglefullscreen' } as const] : [])
       ]
     },
-    ...(mac ? [{ role: 'windowMenu' } as const] : [])
+    ...(mac ? [{ role: 'windowMenu' } as const] : []),
+    ...(!mac && checkItems.length ? [{ label: 'Help', submenu: checkItems }] : [])
   ]
   return Menu.buildFromTemplate(template)
 }

@@ -114,12 +114,17 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           TARGETS: ${{ matrix.targets }}
         run: pnpm exec electron-builder $TARGETS --publish never
-      - name: Check that the macOS applications are signed with the release certificate
+      - name: Check that every macOS package holds the application signed with the release certificate
         if: runner.os == 'macOS'
         shell: bash
         env:
+          APP: Devtool Desktop.app
           REQUIREMENT: designated => identifier "app.appsys.devtool-desktop" and certificate leaf = H"08e972ed5ff0c41d204fd68a3038eba847642444"
         run: |
+          check () {
+            codesign --verify --deep --strict "$1"
+            codesign --display --requirements - "$1" | grep -Fx "$REQUIREMENT" > /dev/null
+          }
           detach () {
             for mounted in "$RUNNER_TEMP"/mounted/*; do
               [ -d "$mounted" ] || continue
@@ -131,15 +136,13 @@ jobs:
             unzipped="$RUNNER_TEMP/unzipped/$(basename "$zip")"
             mkdir -p "$unzipped"
             ditto -x -k "$zip" "$unzipped"
+            check "$unzipped/$APP"
           done
           for dmg in dist/*.dmg; do
             mounted="$RUNNER_TEMP/mounted/$(basename "$dmg")"
             mkdir -p "$mounted"
             hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mounted" > /dev/null
-          done
-          for app in dist/mac*/*.app "$RUNNER_TEMP"/unzipped/*/*.app "$RUNNER_TEMP"/mounted/*/*.app; do
-            codesign --verify --deep --strict "$app"
-            codesign --display --requirements - "$app" | grep -Fx "$REQUIREMENT" > /dev/null
+            check "$mounted/$APP"
           done
       - name: Upload the packages, then the update metadata, to the release
         shell: bash

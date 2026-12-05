@@ -40,6 +40,7 @@ const api: DesktopApi = {
   selectTab: key => call(CHANNELS.selectTab, key),
   showTabMenu: (key, x, y) => call(CHANNELS.showTabMenu, key, x, y),
   reloadTab: key => call(CHANNELS.reloadTab, key),
+  navigate: step => call(CHANNELS.navigate, step),
   openPanel: panel => call(CHANNELS.openPanel, panel),
   closePanel: () => call(CHANNELS.closePanel),
   startLauncher: slug => call(CHANNELS.startLauncher, slug),

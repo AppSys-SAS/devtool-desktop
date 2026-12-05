@@ -95,9 +95,9 @@ function handle (request, response) {
   } else if (url === '/empty') {
     response.writeHead(204)
     response.end()
-  } else if (url === '/frame') {
+  } else if (url === '/frame' || url.startsWith('/frame?')) {
     response.writeHead(200, { 'content-type': 'text/html' })
-    response.end('<!doctype html><p>frame</p><a id="frame-app-link" href="other-probe://from-frame">application link</a>')
+    response.end('<!doctype html><p>frame</p><a id="frame-app-link" href="other-probe://from-frame">application link</a><a id="frame-next" href="/frame?next">next frame page</a>')
   } else if (url === '/app-icon') {
     response.writeHead(200, { 'content-type': 'image/svg+xml' })
     response.end(icon)

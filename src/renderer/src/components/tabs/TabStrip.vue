@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Settings } from '@lucide/vue'
-import { computed } from 'vue'
-import type { ChromeColors, TabState, TitleBarLayout } from '../../../../shared/api'
+import { ArrowLeft, ArrowRight, Settings } from '@lucide/vue'
+import { computed, onMounted, useTemplateRef, watch } from 'vue'
+import type { ChromeColors, TabNavigation, TabState, TitleBarLayout } from '../../../../shared/api'
 import TabItem from './TabItem.vue'
 
 const props = defineProps<{
@@ -10,13 +10,17 @@ const props = defineProps<{
   titleBar: TitleBarLayout
   settingsOpen: boolean
   chrome: ChromeColors | null
+  navigation: TabNavigation
 }>()
 
 const emit = defineEmits<{
   select: [key: string]
   menu: [key: string, x: number, y: number]
   settings: []
+  navigate: [step: -1 | 1]
 }>()
+
+const tabList = useTemplateRef<HTMLElement>('tabList')
 
 const showHosts = computed(() => new Set(props.tabs.map(tab => tab.host)).size > 1)
 
@@ -42,6 +46,32 @@ const colors = computed(() => {
       }
     : {}
 })
+
+/**
+ * Scrolls the tab list so that the selected tab is in view.
+ */
+function revealSelected (): void {
+  const key = props.selected
+  if (key) {
+    tabList.value?.querySelector(`[data-tab="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+
+/**
+ * Scrolls the tab list sideways with a vertical wheel, when the tabs do not fit.
+ * @param event The wheel event.
+ */
+function onWheel (event: WheelEvent): void {
+  const list = tabList.value
+  if (!list || list.scrollWidth <= list.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
+    return
+  }
+  list.scrollLeft += event.deltaY
+  event.preventDefault()
+}
+
+onMounted(revealSelected)
+watch([() => props.selected, () => props.tabs.length], revealSelected, { flush: 'post' })
 </script>
 
 <template>
@@ -49,10 +79,32 @@ const colors = computed(() => {
     class="drag flex shrink-0 items-center gap-1 border-b border-border bg-strip text-foreground transition-colors"
     :style="[padding, colors]"
   >
+    <button
+      type="button"
+      class="no-drag button button-ghost button-icon size-7 text-muted-foreground"
+      title="Back"
+      aria-label="Back"
+      :disabled="!navigation.back"
+      @click="emit('navigate', -1)"
+    >
+      <ArrowLeft class="size-4" />
+    </button>
+    <button
+      type="button"
+      class="no-drag button button-ghost button-icon size-7 text-muted-foreground"
+      title="Forward"
+      aria-label="Forward"
+      :disabled="!navigation.forward"
+      @click="emit('navigate', 1)"
+    >
+      <ArrowRight class="size-4" />
+    </button>
     <nav
-      class="flex min-w-0 flex-1 items-center gap-1 overflow-hidden"
+      ref="tabList"
+      class="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto px-0.5 [scrollbar-width:none]"
       role="tablist"
       aria-label="Devtools"
+      @wheel="onWheel"
     >
       <TabItem
         v-for="tab in tabs"

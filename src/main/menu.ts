@@ -3,6 +3,7 @@ import { Menu, type MenuItemConstructorOptions } from 'electron'
 /** Actions of the application menu. */
 export interface MenuActions {
   reloadTab: () => void
+  navigate: (step: -1 | 1) => void
   toggleDevTools: () => void
   openSettings: () => void
   nextTab: (step: 1 | -1) => void
@@ -62,6 +63,8 @@ export function applicationMenu (actions: MenuActions): Menu {
       label: 'View',
       submenu: [
         { label: 'Reload Tab', accelerator: mac ? 'Cmd+R' : 'F5', click: () => actions.reloadTab() },
+        { id: 'back', label: 'Back', ...(mac ? { accelerator: 'Cmd+[' } : {}), click: () => actions.navigate(-1) },
+        { id: 'forward', label: 'Forward', ...(mac ? { accelerator: 'Cmd+]' } : {}), click: () => actions.navigate(1) },
         { label: 'Toggle Developer Tools', accelerator: mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', click: () => actions.toggleDevTools() },
         { type: 'separator' },
         { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: () => actions.nextTab(1) },

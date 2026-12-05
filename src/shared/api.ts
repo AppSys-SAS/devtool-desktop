@@ -73,6 +73,12 @@ export interface ChromeColors {
   ring: string
 }
 
+/** Where the page of a tab can go in its history. */
+export interface TabNavigation {
+  back: boolean
+  forward: boolean
+}
+
 /** Everything the window shows. */
 export interface UiState {
   tabs: TabState[]
@@ -84,6 +90,8 @@ export interface UiState {
   titleBar: TitleBarLayout
   /** Colors of the tab strip following the devtool page shown, null for the colors of the application. */
   chrome: ChromeColors | null
+  /** Where the devtool page shown can go in its history, nowhere when the window shows its own interface. */
+  navigation: TabNavigation
 }
 
 /** Ports of a devtool, appended to its command. */
@@ -150,6 +158,8 @@ export interface DesktopApi {
   showTabMenu: (key: string, x: number, y: number) => Promise<void>
   /** Reloads the page of a tab. */
   reloadTab: (key: string) => Promise<void>
+  /** Goes back (-1) or forward (1) in the history of the devtool page shown. */
+  navigate: (step: -1 | 1) => Promise<void>
   /** Opens a panel over the content area. */
   openPanel: (panel: Panel) => Promise<void>
   /** Closes the panel open. */
@@ -181,6 +191,7 @@ export const CHANNELS = {
   selectTab: 'tab:select',
   showTabMenu: 'tab:menu',
   reloadTab: 'tab:reload',
+  navigate: 'tab:navigate',
   openPanel: 'panel:open',
   closePanel: 'panel:close',
   startLauncher: 'launcher:start',

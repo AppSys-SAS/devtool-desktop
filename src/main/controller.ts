@@ -185,6 +185,13 @@ export class Controller {
       windowState.flush()
     })
     window.window.on('closed', () => this.followLogs(null))
+    window.window.on('app-command', (_event, command) => {
+      if (command === 'browser-backward') {
+        this.navigate(-1)
+      } else if (command === 'browser-forward') {
+        this.navigate(1)
+      }
+    })
     this.handleIpc()
     Menu.setApplicationMenu(applicationMenu(this.menuActions()))
   }
@@ -242,7 +249,8 @@ export class Controller {
       launchers: this._parts.launchers.list(),
       configErrors: this._parts.launchers.config.problems.length,
       titleBar: this._parts.window.titleBar(),
-      chrome: this.chrome()
+      chrome: this.chrome(),
+      navigation: this.shownView()?.navigation ?? { back: false, forward: false }
     }
   }
 
@@ -391,6 +399,14 @@ export class Controller {
   private shownView (): DevtoolView | null {
     const view = this._selected && !this._panel ? this._views.get(this._selected)?.view : null
     return view?.state === 'loaded' ? view : null
+  }
+
+  /**
+   * Goes back or forward in the history of the devtool page shown, if any.
+   * @param step -1 to go back, 1 to go forward.
+   */
+  private navigate (step: -1 | 1): void {
+    this.shownView()?.navigate(step)
   }
 
   /**
@@ -577,6 +593,11 @@ export class Controller {
         }
       },
       /**
+       * Goes back or forward in the history of the devtool page shown.
+       * @param step -1 to go back, 1 to go forward.
+       */
+      navigate: step => this.navigate(step),
+      /**
        * Opens or closes the developer tools of the page shown.
        */
       toggleDevTools: () => {
@@ -640,6 +661,11 @@ export class Controller {
     handle(CHANNELS.getState, () => this.state())
     handle(CHANNELS.selectTab, key => this.select(text(key)))
     handle(CHANNELS.reloadTab, key => this._views.get(text(key))?.view.reload())
+    handle(CHANNELS.navigate, step => {
+      if (step === -1 || step === 1) {
+        this.navigate(step)
+      }
+    })
     handle(CHANNELS.showTabMenu, (key, x, y) => {
       const devtool = this._parts.discovery.get(text(key))
       if (!devtool) {

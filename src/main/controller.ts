@@ -309,7 +309,11 @@ export class Controller {
     for (const devtool of devtools) {
       const known = this._views.get(devtool.key)
       if (!known) {
-        const view = new DevtoolView(this._parts.session, themeColors().background, () => this.sync(), (url, fromPage) => {
+        const view = new DevtoolView(this._parts.session, themeColors().background, () => this.sync(), () => {
+          if (this.shownView() === view) {
+            this.broadcast()
+          }
+        }, (url, fromPage) => {
           void this.openApplicationLink(url, devtool.key, fromPage)
         })
         window.addDevtoolView(view.view)

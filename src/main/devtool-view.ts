@@ -95,16 +95,20 @@ export class DevtoolView {
 
   private readonly _onState: () => void
 
+  private readonly _onHistory: () => void
+
   /**
    * Creates the view of a devtool, with no preload and no Node.js, in the session of the devtool pages.
    * @param session The session of the devtool pages.
    * @param background The color shown before the page paints.
-   * @param onState Called when the page state, its theme color or its history changes.
+   * @param onState Called when the page state or its theme color changes.
+   * @param onHistory Called when a frame of the page navigates, which may change where its history can go.
    * @param openApplicationLink Opens a link of another application the page opens once the person agrees, told whether
    * the main frame of the page opened it itself.
    */
-  constructor (session: Session, background: string, onState: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
+  constructor (session: Session, background: string, onState: () => void, onHistory: () => void, openApplicationLink: (url: string, fromPage: boolean) => void) {
     this._onState = onState
+    this._onHistory = onHistory
     this._session = session
     this.view = new WebContentsView({
       webPreferences: {
@@ -129,8 +133,8 @@ export class DevtoolView {
     contents.on('did-navigate', () => {
       this._committed = this._attempt
     })
-    contents.on('did-frame-navigate', () => this._onState())
-    contents.on('did-navigate-in-page', () => this._onState())
+    contents.on('did-frame-navigate', () => this._onHistory())
+    contents.on('did-navigate-in-page', () => this._onHistory())
     contents.on('did-finish-load', () => {
       if (this._committed === this._attempt) {
         this.setState('loaded')

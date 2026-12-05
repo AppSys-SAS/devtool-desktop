@@ -67,7 +67,8 @@ Download the package of your system from the [latest release](https://github.com
 
 The packages are not signed with a developer certificate yet:
 
-- macOS: the application is signed ad hoc only. After moving it to `Applications`, open it once, then allow it in
+- macOS: the application is signed with a certificate of the project that macOS does not know, not with an Apple
+  developer certificate. After moving it to `Applications`, open it once, then allow it in
   System Settings > Privacy & Security > Open Anyway, or run
   `xattr -dr com.apple.quarantine "/Applications/Devtool Desktop.app"` before opening it.
 - Windows: SmartScreen asks for a confirmation on the first launch (More info > Run anyway).
@@ -88,9 +89,11 @@ version that is still not installed is found again at the next start.
 - Windows: the installer of the new version runs, then the application starts again.
 - Linux: the AppImage is replaced by the new one; a `.deb` is installed with `dpkg`, which asks for your administrator
   password.
-- macOS: macOS installs an update only for an application signed with a developer certificate, which this one is not
-  yet. The application reads its own signature and, while it is not signed that way, downloads nothing: the menu shows
-  Download `<version>` as soon as a version is found, to install it as the first time.
+- macOS: macOS installs an update only when it is signed with the same certificate as the installed application, which
+  every release after 0.2.0 is. A version signed with another certificate is downloaded, refused by macOS, and offered
+  as Download `<version>`, which opens the latest release in your browser. An application signed ad hoc, as 0.2.0 and
+  earlier or one packaged on your own machine, cannot be updated: it reads its own signature, downloads nothing, and
+  offers Download `<version>` as soon as a version is found, to install it as the first time.
 
 Launchers keep running across an update, as when quitting.
 

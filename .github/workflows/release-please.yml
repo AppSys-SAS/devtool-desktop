@@ -81,12 +81,52 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Import the macOS signing certificate
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.MAC_SIGNING_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
+            echo "::error::MAC_SIGNING_CERTIFICATE and MAC_SIGNING_CERTIFICATE_PASSWORD must be set: installed applications accept only updates signed with that certificate"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          trap 'rm -f "$RUNNER_TEMP/signing.p12"' EXIT
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -p codesigning "$keychain" | awk '$1 == "1)" { print $2; exit }')
+          if [ -z "$identity" ]; then
+            echo "::error::MAC_SIGNING_CERTIFICATE holds no code signing identity"
+            exit 1
+          fi
+          echo "MAC_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Package the application
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           TARGETS: ${{ matrix.targets }}
         run: pnpm exec electron-builder $TARGETS --publish never
+      - name: Check that the macOS applications are signed with the certificate
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for zip in dist/*.zip; do
+            unzipped="$RUNNER_TEMP/unzipped/$(basename "$zip")"
+            mkdir -p "$unzipped"
+            ditto -x -k "$zip" "$unzipped"
+          done
+          for app in dist/mac*/*.app "$RUNNER_TEMP"/unzipped/*/*.app; do
+            codesign --verify --deep --strict "$app"
+            codesign --display --requirements - "$app" | grep '^designated => identifier .* and certificate leaf = H"' > /dev/null
+          done
       - name: Upload the packages, then the update metadata, to the release
         shell: bash
         env:

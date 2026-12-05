@@ -105,14 +105,14 @@ describe('installsUpdates', () => {
   })
 
   /**
-   * Writes a program standing for codesign, answering only for the executable of the application.
-   * @param output What it prints on its error output, as codesign does.
+   * Writes a program standing for codesign, answering only for the requirements of the executable of the application.
+   * @param requirements What it prints on its standard output, as codesign prints the requirements.
    * @param code Its exit code.
    * @returns Its path.
    */
-  async function fakeCodesign (output: string, code: number): Promise<string> {
+  async function fakeCodesign (requirements: string, code: number): Promise<string> {
     const file = path.join(folder, 'codesign')
-    await writeFile(file, `#!/bin/sh\n[ "$*" = "--display --verbose=2 /app/exe" ] || exit 9\nprintf '%s\\n' '${output}' >&2\nexit ${code}\n`, { mode: 0o755 })
+    await writeFile(file, `#!/bin/sh\n[ "$*" = "--display --requirements - /app/exe" ] || exit 9\necho 'Executable=/app/exe' >&2\nprintf '%s\\n' '${requirements}'\nexit ${code}\n`, { mode: 0o755 })
     return file
   }
 
@@ -122,10 +122,14 @@ describe('installsUpdates', () => {
     expect(await installsUpdates('linux', '/app/exe', missing)).toBe(true)
   })
 
-  it.skipIf(process.platform === 'win32')('installs on macOS only when the signature names a team', async () => {
-    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign('Identifier=app\nTeamIdentifier=2BUA8C4S2C', 0))).toBe(true)
-    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign('Signature=adhoc\nTeamIdentifier=not set', 0))).toBe(false)
-    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign('/app/exe: code object is not signed at all', 1))).toBe(false)
+  it.skipIf(process.platform === 'win32')('installs on macOS only when the designated requirement names an identity', async () => {
+    const certificate = 'designated => identifier "app.appsys.devtool-desktop" and certificate leaf = H"a3d13ca302e0409defe193927e7c64b236bdf54c"'
+    const developerId = 'designated => anchor apple generic and identifier "app.appsys.devtool-desktop" and certificate leaf[subject.OU] = "2BUA8C4S2C"'
+    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign(certificate, 0))).toBe(true)
+    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign(developerId, 0))).toBe(true)
+    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign('# designated => cdhash H"0607b012784301a0e0c4e985871120af8e452b05"', 0))).toBe(false)
+    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign('designated => cdhash H"0607b012784301a0e0c4e985871120af8e452b05"', 0))).toBe(false)
+    expect(await installsUpdates('darwin', '/app/exe', await fakeCodesign('', 1))).toBe(false)
     expect(await installsUpdates('darwin', '/app/exe', path.join(folder, 'missing'))).toBe(false)
   })
 

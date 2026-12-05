@@ -128,6 +128,12 @@ export class AppUpdater {
 
   private _state: UpdateState = { kind: 'none' }
 
+  /** Whether the install of the version ready was asked of the source already. */
+  private _installAsked = false
+
+  /** The first line of the last error of the source, null before any. */
+  private _lastError: string | null = null
+
   /** The check running, kept until the download of the version it found ends. */
   private _request: Promise<UpdateCheckResult | null> | null = null
 
@@ -148,7 +154,8 @@ export class AppUpdater {
     source.on('update-available', info => this.setState({ kind: installs ? 'downloading' : 'manual', version: info.version }))
     source.on('update-downloaded', info => this.setState({ kind: 'ready', version: info.version }))
     source.on('update-not-available', () => this.setState({ kind: 'none' }))
-    source.on('error', () => {
+    source.on('error', error => {
+      this._lastError = firstLine(error)
       if (this._state.kind === 'downloading') {
         this.setState({ kind: 'none' })
       } else if (this._state.kind === 'ready') {
@@ -186,10 +193,12 @@ export class AppUpdater {
   }
 
   /**
-   * Restarts the application on the downloaded version; a failure to install it is reported by the source as an error.
+   * Restarts the application on the downloaded version, asking the source once per version ready; a failure to install
+   * it is reported by the source as an error.
    */
   install (): void {
-    if (this._state.kind === 'ready') {
+    if (this._state.kind === 'ready' && !this._installAsked) {
+      this._installAsked = true
       this._source.quitAndInstall()
     }
   }
@@ -213,7 +222,8 @@ export class AppUpdater {
 
   /**
    * Checks for a new version at once, joining the check running if any, and tells what it found. A version found already
-   * is told as it stands without asking the source again, which would download it anew.
+   * is told as it stands without asking the source again, which would download it anew; a check the source did not run,
+   * or whose version failed to download before the check ended, is told as failed.
    * @returns What the check found, never rejecting.
    */
   async checkNow (): Promise<CheckOutcome> {
@@ -221,10 +231,11 @@ export class AppUpdater {
       return this._state
     }
     let timer: NodeJS.Timeout | undefined
+    let result: UpdateCheckResult | null
     try {
-      await Promise.race([
+      result = await Promise.race([
         this.request(),
-        new Promise((_resolve, reject) => {
+        new Promise<never>((_resolve, reject) => {
           timer = setTimeout(() => reject(new Error('The update server did not answer.')), MANUAL_CHECK_TIMEOUT_MS)
         })
       ])
@@ -232,6 +243,12 @@ export class AppUpdater {
       return { kind: 'failed', reason: firstLine(error) }
     } finally {
       clearTimeout(timer)
+    }
+    if (!result) {
+      return { kind: 'failed', reason: 'Updates are not checked in this build.' }
+    }
+    if (result.isUpdateAvailable && this._state.kind === 'none') {
+      return { kind: 'failed', reason: this._lastError ?? `Version ${result.updateInfo.version} could not be downloaded.` }
     }
     return this._state
   }
@@ -279,7 +296,7 @@ export class AppUpdater {
   }
 
   /**
-   * Changes where the update stands, telling the owner.
+   * Changes where the update stands, its install being asked anew from then on, telling the owner.
    * @param state The new state.
    */
   private setState (state: UpdateState): void {
@@ -287,6 +304,7 @@ export class AppUpdater {
       return
     }
     this._state = state
+    this._installAsked = false
     this._onChange(this)
   }
 }

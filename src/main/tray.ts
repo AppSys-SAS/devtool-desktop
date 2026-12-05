@@ -130,6 +130,14 @@ export function trayIconsFolder (mainFolder: string): string {
   return path.join(mainFolder, '..', '..', 'resources', 'tray')
 }
 
+/** The icons of the tray for the current appearance of the taskbar. */
+interface TrayIcons {
+  /** The icon while nothing waits. */
+  plain: NativeImage
+  /** The icon while actions wait: with a dot outside macOS, the plain one on macOS. */
+  waiting: NativeImage
+}
+
 /** The icon of the application in the macOS menu bar or the notification area of the taskbar. */
 export class AppTray {
   private readonly _tray: Tray
@@ -147,6 +155,8 @@ export class AppTray {
 
   private _waiting = 0
 
+  private _icons: TrayIcons
+
   /**
    * Shows the icon and its menu.
    * @param folder The folder of the tray icons.
@@ -155,7 +165,8 @@ export class AppTray {
   constructor (folder: string, open: () => void) {
     this._folder = folder
     this._open = open
-    this._tray = new Tray(this.icon())
+    this._icons = this.loadIcons()
+    this._tray = new Tray(this._icons.plain)
     this._tray.setToolTip(app.name)
     this.buildMenu()
     if (process.platform !== 'darwin') {
@@ -188,22 +199,33 @@ export class AppTray {
     if (waiting === this._waiting || this._tray.isDestroyed()) {
       return
     }
+    const shown = this._waiting > 0
     this._waiting = waiting
     this._tray.setToolTip(waiting ? `${app.name}: ${waiting} ${waiting === 1 ? 'action' : 'actions'} waiting` : app.name)
     if (process.platform === 'darwin') {
       this._tray.setTitle(waiting ? WAITING_TITLE : '')
-    } else {
+    } else if (shown !== (waiting > 0)) {
       this._tray.setImage(this.icon())
     }
   }
 
   /**
-   * Gives the icon the colors of the current appearance of the taskbar, unless the icon is gone.
+   * Loads the icons again in the colors of the current appearance of the taskbar and shows the one suiting the waiting
+   * actions, unless the icon is gone.
    */
   applyTheme (): void {
     if (!this._tray.isDestroyed()) {
+      this._icons = this.loadIcons()
       this._tray.setImage(this.icon())
     }
+  }
+
+  /**
+   * Gives the icon suiting the waiting actions, among those loaded.
+   * @returns The icon.
+   */
+  private icon (): NativeImage {
+    return this._waiting > 0 ? this._icons.waiting : this._icons.plain
   }
 
   /**
@@ -217,18 +239,18 @@ export class AppTray {
   }
 
   /**
-   * Loads the icon suiting the system and the appearance of its taskbar, with the dot telling that actions wait outside
-   * macOS.
-   * @returns The icon, at every scale its folder holds.
+   * Loads the icon suiting the system and the appearance of its taskbar, and draws once the one telling that actions
+   * wait: with a dot outside macOS, where the plain template image is kept.
+   * @returns The icons, at every scale their folder holds.
    */
-  private icon (): NativeImage {
+  private loadIcons (): TrayIcons {
     const dark = process.platform === 'win32' ? nativeTheme.shouldUseDarkColorsForSystemIntegratedUI : nativeTheme.shouldUseDarkColors
-    const image = nativeImage.createFromPath(path.join(this._folder, trayIconFile(process.platform, dark)))
+    const plain = nativeImage.createFromPath(path.join(this._folder, trayIconFile(process.platform, dark)))
     if (process.platform === 'darwin') {
-      image.setTemplateImage(true)
-      return image
+      plain.setTemplateImage(true)
+      return { plain, waiting: plain }
     }
-    return this._waiting ? withWaitingDot(image) : image
+    return { plain, waiting: withWaitingDot(plain) }
   }
 }
 

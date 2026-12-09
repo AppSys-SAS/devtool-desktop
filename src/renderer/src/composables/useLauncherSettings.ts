@@ -21,7 +21,8 @@ function plainDrafts (entries: DraftEntry[]): LauncherDraft[] {
 
 /**
  * Edits the launchers of the configuration file.
- * @returns The configuration, the launchers being edited, their problems and the actions of the form.
+ * @returns The configuration, the launchers being edited, their problems, how many times the file was read, and the
+ * actions of the form.
  */
 export function useLauncherSettings () {
   const config = shallowRef<ConfigView | null>(null)
@@ -29,6 +30,7 @@ export function useLauncherSettings () {
   const problems = shallowRef<ConfigProblem[]>([])
   const saving = shallowRef(false)
   const saved = shallowRef('')
+  const reads = shallowRef(0)
   let nextId = 0
 
   const dirty = computed(() => JSON.stringify(entries.value.map(entry => entry.draft)) !== saved.value)
@@ -43,6 +45,7 @@ export function useLauncherSettings () {
     problems.value = view.problems
     entries.value = view.launchers.map(draft => ({ id: nextId++, isNew: false, draft }))
     saved.value = JSON.stringify(view.launchers)
+    reads.value++
   }
 
   /**
@@ -119,5 +122,5 @@ export function useLauncherSettings () {
 
   const fileProblems = computed(() => problems.value.filter(problem => !entries.value.some(entry => problemsOf(entry.draft.slug).includes(problem))))
 
-  return { config, entries, dirty, saving, problems: computed(() => problems.value), fileProblems, load, add, freeSlug, remove, save, problemsOf, showProblem }
+  return { config, entries, dirty, saving, reads: computed(() => reads.value), problems: computed(() => problems.value), fileProblems, load, add, freeSlug, remove, save, problemsOf, showProblem }
 }

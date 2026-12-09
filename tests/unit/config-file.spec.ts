@@ -389,6 +389,14 @@ describe('saveLaunchers with devtool launchers', () => {
     expect(parseConfig(file, written).launchers[0]).toEqual({ slug: 'adt', type: 'devtool', name: 'AppSys Devtool', version: '1.3.1', configFolder: '/c', node: null, ports: {}, env: { FOO: 'bar' }, wsl: null })
   })
 
+  it('removes the keys of the other type, empty ones included, when a launcher changes type', async () => {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, 'launchers:\n  a:\n    type: devtool\n    version: 1.3.1\n    configFolder: /c\n    node: null\n    folder:\n')
+    const [devtool] = drafts()
+    expect(await save([{ ...devtool!, type: 'command', folder: '/x', command: ['x'] }])).toEqual({ saved: true, problems: [] })
+    expect(readFileSync(file, 'utf8')).toBe('launchers:\n  a:\n    folder: /x\n    command:\n      - x\n')
+  })
+
   it('refuses to replace a type the settings do not know', async () => {
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, 'launchers:\n  a:\n    type: script\n    folder: /x\n    command: [x]\n')

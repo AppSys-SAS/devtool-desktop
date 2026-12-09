@@ -34,7 +34,7 @@ export interface NodeLine {
  */
 export function publishedVersions (document: unknown): string[] {
   const versions = typeof document === 'object' && document !== null ? (document as { versions?: unknown }).versions : null
-  if (typeof versions !== 'object' || versions === null) {
+  if (typeof versions !== 'object' || versions === null || Array.isArray(versions)) {
     throw new Error('the npm registry gave no versions')
   }
   return Object.entries(versions as Record<string, unknown>)

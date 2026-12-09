@@ -317,6 +317,18 @@ describe.runIf(POSIX)('LauncherService', () => {
     installs.dispose()
   })
 
+  it('rejects the choices of a machine where launchers cannot run, instead of throwing', async () => {
+    const windows = createService({ platform: 'win32' })
+    let installed: Promise<unknown> | null = null
+    let programs: Promise<unknown> | null = null
+    expect(() => {
+      installed = windows.installedVersions('', 'devtool')
+      programs = windows.nodePrograms('')
+    }).not.toThrow()
+    await expect(installed).rejects.toThrow('On Windows, set wsl to the WSL distribution that runs it.')
+    await expect(programs).rejects.toThrow('On Windows, set wsl to the WSL distribution that runs it.')
+  })
+
   it('never reports a launcher of another platform as running', async () => {
     const windows = createService({ platform: 'win32' })
     writeFileSync(configFile, 'launchers:\n  a:\n    folder: /x\n    command: [x]\n  b:\n    folder: /x\n    command: [x]\n    wsl: Ubuntu\n')

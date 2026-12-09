@@ -1,19 +1,22 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { listInstalls, listNodePrograms, removeInstall } from '../../src/main/launchers/installs'
 import { LocalRuntime } from '../../src/main/launchers/runtime'
-import { POSIX, type TempFolders, alive, devtoolLauncher, tempFolders, waitUntil, writeProgram } from './helpers'
+import { POSIX, type TempFolders, alive, devtoolLauncher, tempFolders, waitUntil, writeFakeDevtoolScript, writeNode, writeNpm, writeProgram } from './helpers'
 
 /** A line logged by the fake programs. */
 interface FakeRun {
   npm?: string
+  npmLabel?: string
+  npmNode?: string
   devtool?: string[]
   script?: string
   pid?: number
   node?: string | null
+  vars?: Record<string, string | null>
 }
 
 let folders: TempFolders
@@ -23,48 +26,6 @@ let dist: string
 let runtime: LocalRuntime
 let env: NodeJS.ProcessEnv
 const groups: number[] = []
-
-/** The fake devtool: logs its arguments, script, process and node label, then runs until SIGINT. */
-const FAKE_DEVTOOL_JS = `const fs = require('node:fs')
-fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ devtool: process.argv.slice(2), script: process.argv[1], pid: process.pid, node: process.env.FAKE_NODE ?? null }) + '\\n')
-console.log('fake devtool started')
-process.on('SIGINT', () => process.exit(0))
-setInterval(() => {}, 1000)
-`
-
-/**
- * Writes a node program running the node of the tests under a label, or one answering an old version.
- * @param file The program.
- * @param label The label the fake devtool logs.
- * @param version The version it answers instead of running node, none to run node.
- * @returns The program.
- */
-function writeNode (file: string, label: string, version?: string): string {
-  mkdirSync(path.dirname(file), { recursive: true })
-  const answer = version ? `[ "$1" = --version ] && { echo ${version}; exit 0; }\n` : ''
-  return writeProgram(file, `#!/bin/sh\n${answer}FAKE_NODE=${label} exec '${process.execPath}' "$@"\n`)
-}
-
-/**
- * Writes a fake npm: it logs its arguments, fails when `FAKE_NPM_FAIL` is set, waits `FAKE_NPM_SLOW` seconds when set,
- * then installs the fake devtool in its prefix.
- * @param file The program.
- * @returns The program.
- */
-function writeNpm (file: string): string {
-  mkdirSync(path.dirname(file), { recursive: true })
-  return writeProgram(file, `#!/bin/sh
-printf '{"npm":"%s"}\\n' "$*" >>"$FAKE_LOG"
-[ -z "$FAKE_NPM_FAIL" ] || { echo "npm error fake failure" >&2; exit 1; }
-[ -z "$FAKE_NPM_SLOW" ] || sleep "$FAKE_NPM_SLOW"
-prefix=
-while [ $# -gt 0 ]; do case $1 in --prefix) prefix=$2; shift ;; esac; shift; done
-mkdir -p "$prefix/node_modules/@appsys-sas/devtool" "$prefix/node_modules/.bin"
-cat "$FAKE_DEVTOOL_JS" >"$prefix/node_modules/@appsys-sas/devtool/index.js"
-chmod +x "$prefix/node_modules/@appsys-sas/devtool/index.js"
-ln -s ../@appsys-sas/devtool/index.js "$prefix/node_modules/.bin/devtool"
-`)
-}
 
 /**
  * Publishes a release of Node.js in the fake nodejs.org: an archive of this system holding a node program and npm, and
@@ -129,8 +90,7 @@ beforeEach(() => {
   data = path.join(folders.root, 'data')
   dist = path.join(folders.root, 'dist')
   fakeLog = path.join(folders.root, 'fake.log')
-  const devtoolJs = path.join(folders.root, 'devtool.js')
-  writeFileSync(devtoolJs, FAKE_DEVTOOL_JS)
+  const devtoolJs = writeFakeDevtoolScript(path.join(folders.root, 'devtool.js'))
   writeNode(path.join(folders.bin, 'node'), 'login')
   writeNpm(path.join(folders.bin, 'npm'))
   writeProgram(path.join(folders.bin, 'curl'), `#!/bin/sh
@@ -159,8 +119,9 @@ describe.runIf(POSIX)('devtool launchers', () => {
     const group = trackGroup()
     await waitUntil(() => runs().some(run => run.devtool))
     const [npm, devtool] = runs()
-    expect(npm?.npm).toMatch(new RegExp(`^install --prefix ${data}/devtools/\\.1\\.3\\.1\\.install\\.\\w+ --no-audit --no-fund --no-update-notifier @appsys-sas/devtool@1\\.3\\.1$`))
-    expect(devtool).toEqual({ devtool: ['--config-folder', `${folders.home}/devtool-config`, 'server', '--server-port', '6740', '--dns-port', '5300'], script: `${data}/devtools/1.3.1/node_modules/.bin/devtool`, pid: group, node: 'login' })
+    expect(npm?.npm).toMatch(new RegExp(`^install --prefix ${data}/devtools/\\.1\\.3\\.1\\.install\\.\\w+/p --no-audit --no-fund --no-update-notifier @appsys-sas/devtool@1\\.3\\.1$`))
+    expect(npm?.npmNode).toBe('login')
+    expect(devtool).toEqual({ devtool: ['--config-folder', `${folders.home}/devtool-config`, 'server', '--server-port', '6740', '--dns-port', '5300'], script: `${data}/devtools/1.3.1/node_modules/.bin/devtool`, pid: group, node: 'login', vars: { v: null, nb: null, b: null } })
     expect(log()).toContain(`Installing @appsys-sas/devtool@1.3.1 in ${data}/devtools/1.3.1`)
     expect(installed('devtools')).toEqual(['1.3.1'])
 
@@ -204,24 +165,42 @@ describe.runIf(POSIX)('devtool launchers', () => {
 
   it('tells why it cannot run without a node program of version 24 or later', async () => {
     const old = writeNode(path.join(folders.root, 'old', 'node'), 'old', 'v22.1.0')
-    await runtime.start(devtoolLauncher({ node: old }))
-    await waitUntil(() => log().includes(`Node.js 24 or later is needed to run the devtool, and ${old} is Node.js v22.1.0: choose another Node.js in the settings.`))
+    await runtime.start(devtoolLauncher({ slug: 'old', node: old }))
+    await waitUntil(() => log('old').includes(`Node.js 24 or later is needed to run the devtool, and ${old} is Node.js v22.1.0: choose another Node.js in the settings.`))
 
-    await runtime.start(devtoolLauncher({ node: path.join(folders.root, 'missing', 'node') }))
-    await waitUntil(() => log().includes(`The node program ${folders.root}/missing/node cannot be run: choose another Node.js in the settings.`))
+    await runtime.start(devtoolLauncher({ slug: 'missing', node: path.join(folders.root, 'missing', 'node') }))
+    await waitUntil(() => log('missing').includes(`The node program ${folders.root}/missing/node cannot be run: choose another Node.js in the settings.`))
 
     writeFileSync(path.join(folders.home, '.profile'), 'PATH=/nonexistent\nexport PATH\n')
-    await runtime.start(devtoolLauncher())
-    await waitUntil(() => log().includes('Node.js 24 or later is needed to run the devtool, and node was not found by your login shell: choose a Node.js in the settings.'))
+    await runtime.start(devtoolLauncher({ slug: 'login' }))
+    await waitUntil(() => log('login').includes('Node.js 24 or later is needed to run the devtool, and node was not found by your login shell: choose a Node.js in the settings.'))
     expect(runs()).toEqual([])
   })
 
   it('runs a node program given by its path, home-relative, and the npm next to it', async () => {
     writeNode(path.join(folders.home, '.nvm', 'versions', 'node', 'v24.1.0', 'bin', 'node'), 'nvm')
+    writeNpm(path.join(folders.home, '.nvm', 'versions', 'node', 'v24.1.0', 'bin', 'npm'), 'nvm-npm')
     await runtime.start(devtoolLauncher({ node: '~/.nvm/versions/node/v24.1.0/bin/node' }))
     trackGroup()
     await waitUntil(() => runs().some(run => run.devtool))
+    expect(runs().find(run => run.npm)).toMatchObject({ npmLabel: 'nvm-npm', npmNode: 'nvm' })
     expect(runs().find(run => run.devtool)?.node).toBe('nvm')
+  })
+
+  it('runs npm with the node program chosen, whatever its name', async () => {
+    const custom = writeNode(path.join(folders.root, 'custom', 'node24'), 'custom')
+    await runtime.start(devtoolLauncher({ node: custom }))
+    trackGroup()
+    await waitUntil(() => runs().some(run => run.devtool))
+    expect(runs().find(run => run.npm)).toMatchObject({ npmLabel: 'npm', npmNode: 'custom' })
+    expect(runs().find(run => run.devtool)?.node).toBe('custom')
+  })
+
+  it('gives its environment to the devtool server only, whatever the names of its variables', async () => {
+    await runtime.start(devtoolLauncher({ env: { v: 'production', nb: 'it\'s "$x"', b: '' } }))
+    trackGroup()
+    await waitUntil(() => runs().some(run => run.devtool))
+    expect(runs().find(run => run.devtool)).toMatchObject({ script: `${data}/devtools/1.3.1/node_modules/.bin/devtool`, node: 'login', vars: { v: 'production', nb: 'it\'s "$x"', b: '' } })
   })
 
   it('installs the newest release of a managed line of Node.js once its checksum matches, then runs with it', async () => {
@@ -276,6 +255,19 @@ describe.runIf(POSIX)('devtool launchers', () => {
     expect(installed('devtools')).toEqual(['not-a-version'])
     expect(await removeInstall(runtime, 'devtool', '1.3.1')).toBe('missing')
     await expect(removeInstall(runtime, 'devtool', '../x')).rejects.toThrow('unknown version')
+  })
+
+  it('tells when a removed version leaves files it could not delete', async () => {
+    const locked = path.join(data, 'devtools', '1.0.0', 'locked')
+    mkdirSync(locked, { recursive: true })
+    writeFileSync(path.join(locked, 'file'), '')
+    chmodSync(locked, 0o500)
+    try {
+      await expect(removeInstall(runtime, 'devtool', '1.0.0')).rejects.toThrow('the version is no longer installed, but some of its files could not be deleted')
+      expect(await listInstalls(runtime, 'devtool')).toEqual([])
+    } finally {
+      execFileSync('chmod', ['-R', 'u+rwx', path.join(data, 'devtools')])
+    }
   })
 
   it('lists the node program of the login shell and those of version managers', async () => {

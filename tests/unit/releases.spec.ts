@@ -19,6 +19,7 @@ describe('publishedVersions', () => {
 
   it('refuses a document without versions', () => {
     expect(() => publishedVersions({ error: 'not found' })).toThrow('the npm registry gave no versions')
+    expect(() => publishedVersions({ versions: [] })).toThrow('the npm registry gave no versions')
     expect(() => publishedVersions(null)).toThrow()
   })
 })

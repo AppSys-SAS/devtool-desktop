@@ -1,10 +1,12 @@
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs/promises'
-import type { LauncherDraft, LauncherState, LauncherStatus, SaveResult } from '../../shared/api'
+import type { HostInstalls, InstallKind, LauncherDraft, LauncherState, LauncherStatus, SaveResult } from '../../shared/api'
 import { hostLabel } from '../hosts'
 import type { WslClient } from '../wsl'
-import { type LauncherConfig, type LoadedConfig, loadConfig } from './config'
+import { DISTRO, type LauncherConfig, type LoadedConfig, loadConfig, nodeChoice } from './config'
 import { saveLaunchers } from './config-file'
+import { type NodePrograms, isInstallVersion, listInstalls, listNodePrograms, removeInstall } from './installs'
+import { majorOf } from '../../shared/devtool'
 import type { LogFollower, LogListener } from './logs'
 import { type GroupState, type LauncherRuntime, LocalRuntime, type RuntimeTiming, STOP_GRACE_MS, STOP_POLL_MS, WslRuntime } from './runtime'
 /** Interval between reads of the state of the launchers and of the configuration file. */
@@ -88,6 +90,10 @@ export interface LauncherServiceOptions {
   wsl: WslClient | null
   timing?: RuntimeTiming
   intervalMs?: number
+  /** Data folder of the application on this machine, holding the versions it installs. */
+  dataFolder?: string
+  /** Gives the newest release of a line of Node.js, null when unknown. */
+  nodeRelease?: (major: number) => Promise<string | null>
 }
 
 /** What is known of a launcher between two reads. */
@@ -143,7 +149,7 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
   constructor (options: LauncherServiceOptions) {
     super()
     this._options = options
-    this._local = new LocalRuntime(options.stateFolder, options.env, options.home, options.timing)
+    this._local = new LocalRuntime(options.stateFolder, options.env, options.home, options.timing, options.dataFolder)
     this._config = { file: options.configFile, text: '', editable: true, launchers: [], problems: [] }
     this._loaded = this._config
   }
@@ -204,7 +210,7 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
    */
   list (): LauncherState[] {
     return this._config.launchers.map(launcher => {
-      const unavailable = this.unavailableReason(launcher)
+      const unavailable = this.unavailableReason(launcher.wsl)
       const state = this._states.get(launcher.slug)
       return {
         slug: launcher.slug,
@@ -226,7 +232,7 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
     return matchLaunchers(this._config.launchers.map(launcher => {
       const state = this._states.get(launcher.slug)
       const group = state?.group.running ? state.group.group : state?.busy ? state.lastGroup : null
-      return { slug: launcher.slug, host: this.hostOf(launcher), group: this.unavailableReason(launcher) ? null : group ?? null }
+      return { slug: launcher.slug, host: this.hostOf(launcher), group: this.unavailableReason(launcher.wsl) ? null : group ?? null }
     }), candidates)
   }
 
@@ -287,14 +293,17 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
   }
 
   /**
-   * Starts a launcher, then tells that its log was written again from the start, whether the start succeeded or not.
+   * Starts a launcher, with the newest release of its line of Node.js when the application manages it, then tells
+   * that its log was written again from the start, whether the start succeeded or not.
    * @param launcher The launcher.
    * @param runtime Its runtime.
    * @returns Resolves once started.
    */
   private async startWith (launcher: LauncherConfig, runtime: LauncherRuntime): Promise<void> {
     try {
-      await runtime.start(launcher)
+      const choice = launcher.type === 'devtool' ? nodeChoice(launcher.node) : null
+      const release = choice?.kind === 'managed' ? await this._options.nodeRelease?.(choice.major).catch(() => null) ?? null : null
+      await runtime.start(launcher, release)
     } finally {
       this.emit('started', launcher.slug)
     }
@@ -321,7 +330,7 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
    * @returns Whether the file was written, and the problems that prevented it.
    */
   save (drafts: readonly LauncherDraft[], stamp: string): Promise<SaveResult> {
-    const next = this._saving.then(async (): Promise<SaveResult> => {
+    return this.serialized(async (): Promise<SaveResult> => {
       await this.refresh()
       const problems = this._config.launchers.flatMap(launcher => {
         if (!this.isHeld(launcher.slug) || this._kept.has(launcher.slug)) {
@@ -343,8 +352,85 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
       }
       return result
     })
-    this._saving = next.catch(() => {})
-    return next
+  }
+
+  /**
+   * Lists the versions of a kind installed where a launcher would run.
+   * @param wsl The WSL distribution of the launcher, empty for this machine.
+   * @param kind The kind of versions.
+   * @returns The versions, newest first.
+   * @throws When the launcher cannot run there, or the versions could not be read.
+   */
+  installedVersions (wsl: string, kind: InstallKind): Promise<string[]> {
+    return listInstalls(this.hostRuntime(this.distroOf(wsl)), kind)
+  }
+
+  /**
+   * Lists the node programs where a launcher would run.
+   * @param wsl The WSL distribution of the launcher, empty for this machine.
+   * @returns The node programs.
+   * @throws When the launcher cannot run there, or the programs could not be listed.
+   */
+  nodePrograms (wsl: string): Promise<NodePrograms> {
+    return listNodePrograms(this.hostRuntime(this.distroOf(wsl)))
+  }
+
+  /**
+   * Lists the versions of the devtool and of Node.js installed on this machine and in each WSL distribution of the
+   * launchers, with the launchers that run each version.
+   * @returns The versions of each machine.
+   */
+  async installs (): Promise<HostInstalls[]> {
+    const hosts = new Map<string, string | null>()
+    if (this._options.platform !== 'win32') {
+      hosts.set('local', null)
+    }
+    for (const launcher of this._config.launchers) {
+      if (launcher.wsl && ![...hosts.keys()].some(host => host.toLowerCase() === this.hostOf(launcher).toLowerCase())) {
+        hosts.set(this.hostOf(launcher), launcher.wsl)
+      }
+    }
+    return Promise.all([...hosts].map(async ([host, wsl]): Promise<HostInstalls> => {
+      try {
+        const runtime = this.hostRuntime(wsl)
+        const [devtools, nodes] = await Promise.all([listInstalls(runtime, 'devtool'), listInstalls(runtime, 'node')])
+        const installs = [
+          ...devtools.map(version => ({ kind: 'devtool' as const, version, usedBy: this.usersOf(host, 'devtool', version, nodes) })),
+          ...nodes.map(version => ({ kind: 'node' as const, version, usedBy: this.usersOf(host, 'node', version, nodes) }))
+        ]
+        return { host, hostLabel: hostLabel(host), installs, error: null }
+      } catch (error) {
+        return { host, hostLabel: hostLabel(host), installs: [], error: error instanceof Error ? error.message : String(error) }
+      }
+    }))
+  }
+
+  /**
+   * Removes a version installed by the application from a machine, one save or removal at a time: refused while a
+   * launcher of the configuration runs it or a process of the machine runs it.
+   * @param host The machine, `local` or `wsl:<distro>`.
+   * @param kind The kind of the version.
+   * @param version The version.
+   * @returns Resolves once removed, also when it was already gone.
+   * @throws When the version is used, or cannot be removed.
+   */
+  removeInstall (host: string, kind: InstallKind, version: string): Promise<void> {
+    return this.serialized(async () => {
+      const distro = host === 'local' ? null : host.startsWith('wsl:') ? host.slice(4) : ''
+      if ((kind !== 'devtool' && kind !== 'node') || !isInstallVersion(kind, version) || (distro !== null && !DISTRO.test(distro))) {
+        throw new Error('Unknown version.')
+      }
+      const name = kind === 'devtool' ? `The devtool ${version}` : `Node.js ${version}`
+      await this.refresh()
+      const runtime = this.hostRuntime(distro)
+      const users = this.usersOf(host, kind, version, kind === 'node' ? await listInstalls(runtime, 'node') : [])
+      if (users.length) {
+        throw new Error(`${name} is used by ${users.join(', ')}: change their settings first.`)
+      }
+      if (await removeInstall(runtime, kind, version) === 'in-use') {
+        throw new Error(`${name} is running: stop it first.`)
+      }
+    })
   }
 
   /**
@@ -357,18 +443,68 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
   }
 
   /**
-   * Tells why a launcher cannot run on this platform.
-   * @param launcher The launcher.
-   * @returns The reason, null when it can run.
+   * Runs a task once the saves and removals asked before it ended.
+   * @param task The task.
+   * @returns The outcome of the task.
    */
-  private unavailableReason (launcher: LauncherConfig): string | null {
-    if (launcher.wsl && this._options.platform !== 'win32') {
+  private serialized<T> (task: () => Promise<T>): Promise<T> {
+    const next = this._saving.then(task)
+    this._saving = next.catch(() => {})
+    return next
+  }
+
+  /**
+   * Lists the labels of the devtool launchers of a machine that run a version, those kept running with a definition no
+   * longer in the configuration included: a version of the devtool they name, or the newest installed release of a
+   * line of Node.js they run on.
+   * @param host The machine.
+   * @param kind The kind of the version.
+   * @param version The version.
+   * @param nodes The releases of Node.js installed on the machine, newest first.
+   * @returns The labels.
+   */
+  private usersOf (host: string, kind: InstallKind, version: string, nodes: readonly string[]): string[] {
+    return this._config.launchers
+      .filter(launcher => {
+        if (launcher.type !== 'devtool' || this.hostOf(launcher).toLowerCase() !== host.toLowerCase()) {
+          return false
+        }
+        if (kind === 'devtool') {
+          return launcher.version === version
+        }
+        const choice = nodeChoice(launcher.node)
+        return choice.kind === 'managed' && nodes.find(node => majorOf(node) === choice.major) === version
+      })
+      .map(launcher => launcher.name ?? launcher.slug)
+  }
+
+  /**
+   * Reads the WSL distribution of a launcher as the settings give it.
+   * @param wsl The distribution, empty for this machine.
+   * @returns The distribution, null for this machine.
+   * @throws When it is not a distribution name.
+   */
+  private distroOf (wsl: string): string | null {
+    const distro = wsl.trim()
+    if (distro && !DISTRO.test(distro)) {
+      throw new Error('the WSL distribution must be a name, such as Ubuntu')
+    }
+    return distro || null
+  }
+
+  /**
+   * Tells why launchers of a machine cannot run on this platform.
+   * @param wsl The WSL distribution running them, null for this machine.
+   * @returns The reason, null when they can run.
+   */
+  private unavailableReason (wsl: string | null): string | null {
+    if (wsl && this._options.platform !== 'win32') {
       return 'Runs inside WSL, on Windows only.'
     }
-    if (!launcher.wsl && this._options.platform === 'win32') {
+    if (!wsl && this._options.platform === 'win32') {
       return 'On Windows, set wsl to the WSL distribution that runs it.'
     }
-    if (launcher.wsl && !this._options.wsl) {
+    if (wsl && !this._options.wsl) {
       return 'wsl.exe is not available.'
     }
     return null
@@ -380,17 +516,28 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
    * @returns The runtime, null when the launcher cannot run on this platform.
    */
   private runtimeOf (launcher: LauncherConfig): LauncherRuntime | null {
-    if (this.unavailableReason(launcher)) {
-      return null
+    return this.unavailableReason(launcher.wsl) ? null : this.hostRuntime(launcher.wsl)
+  }
+
+  /**
+   * Gives the runtime of a machine, created once per WSL distribution.
+   * @param wsl The WSL distribution, null for this machine.
+   * @returns The runtime.
+   * @throws When launchers of the machine cannot run on this platform.
+   */
+  private hostRuntime (wsl: string | null): LauncherRuntime {
+    const unavailable = this.unavailableReason(wsl)
+    if (unavailable) {
+      throw new Error(unavailable)
     }
     const { wsl: client, timing } = this._options
-    if (!launcher.wsl || !client) {
+    if (!wsl || !client) {
       return this._local
     }
-    const key = launcher.wsl.toLowerCase()
+    const key = wsl.toLowerCase()
     let runtime = this._wsl.get(key)
     if (!runtime) {
-      runtime = new WslRuntime(launcher.wsl, client, timing ?? { graceMs: STOP_GRACE_MS, pollMs: STOP_POLL_MS })
+      runtime = new WslRuntime(wsl, client, timing ?? { graceMs: STOP_GRACE_MS, pollMs: STOP_POLL_MS })
       this._wsl.set(key, runtime)
     }
     return runtime

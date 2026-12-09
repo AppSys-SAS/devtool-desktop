@@ -2,7 +2,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { LauncherConfig } from '../../src/main/launchers/config'
+import type { CommandLauncherConfig, DevtoolLauncherConfig } from '../../src/main/launchers/config'
+import type { LauncherDraft } from '../../src/shared/api'
 
 /** Whether the tests run on a system with POSIX shells and process groups. */
 export const POSIX = process.platform !== 'win32'
@@ -69,12 +70,30 @@ setInterval(() => {}, 1000)
 }
 
 /**
- * Builds a launcher.
+ * Builds a command launcher.
  * @param change The fields that differ from a minimal launcher.
  * @returns The launcher.
  */
-export function launcher (change: Partial<LauncherConfig> = {}): LauncherConfig {
-  return { slug: 'demo', name: null, folder: '/tmp', command: ['fakedev'], ports: {}, env: {}, wsl: null, ...change }
+export function launcher (change: Partial<CommandLauncherConfig> = {}): CommandLauncherConfig {
+  return { slug: 'demo', type: 'command', name: null, folder: '/tmp', command: ['fakedev'], ports: {}, env: {}, wsl: null, ...change }
+}
+
+/**
+ * Builds a devtool launcher.
+ * @param change The fields that differ from a minimal launcher.
+ * @returns The launcher.
+ */
+export function devtoolLauncher (change: Partial<DevtoolLauncherConfig> = {}): DevtoolLauncherConfig {
+  return { slug: 'demo', type: 'devtool', name: null, version: '1.3.1', configFolder: '~/devtool-config', node: null, ports: {}, env: {}, wsl: null, ...change }
+}
+
+/**
+ * Builds a draft of the settings form.
+ * @param change The fields that differ from a minimal command launcher.
+ * @returns The draft.
+ */
+export function launcherDraft (change: Partial<LauncherDraft> = {}): LauncherDraft {
+  return { slug: 'demo', type: 'command', name: '', folder: '', command: [], version: '', configFolder: '', node: '', ports: {}, env: [], wsl: '', ...change }
 }
 
 /**

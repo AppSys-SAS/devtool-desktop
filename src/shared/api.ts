@@ -42,8 +42,8 @@ export interface LauncherState {
   message: string | null
 }
 
-/** A panel drawn over the content area. */
-export type Panel = { kind: 'settings' } | { kind: 'logs', slug: string }
+/** A panel drawn over the content area: the settings, the logs of a launcher, or the form starting a new devtool. */
+export type Panel = { kind: 'settings' } | { kind: 'logs', slug: string } | { kind: 'launch' }
 
 /** Room left to the window controls around the tab strip. */
 export interface TitleBarLayout {
@@ -115,15 +115,84 @@ export interface LauncherPorts {
   dns?: number
 }
 
-/** A launcher as edited in the settings. */
+/** What a launcher runs: a command of its own, or a version of the devtool installed by the application. */
+export type LauncherType = 'command' | 'devtool'
+
+/** A launcher as edited in the settings, keeping the fields of both types so that switching type loses nothing. */
 export interface LauncherDraft {
   slug: string
+  type: LauncherType
   name: string
+  /** Folder of a command launcher. */
   folder: string
+  /** Program and arguments of a command launcher. */
   command: string[]
+  /** Version of the devtool a devtool launcher runs. */
+  version: string
+  /** Configuration folder of a devtool launcher. */
+  configFolder: string
+  /**
+   * Node.js of a devtool launcher: a major version managed by the application, such as `24`, the path of a node
+   * program, or empty for the one of the login shell.
+   */
+  node: string
   ports: LauncherPorts
   env: { key: string, value: string }[]
   wsl: string
+}
+
+/** The versions of the devtool a launcher can run on a machine. */
+export interface DevtoolVersions {
+  /** Versions published, newest first, without previews and deprecated ones; empty when they could not be read. */
+  available: string[]
+  /** Versions installed on the machine, newest first; empty when they could not be read. */
+  installed: string[]
+  /** Why the published or installed versions could not be read, null when both were. */
+  error: string | null
+}
+
+/** What the application installs on a machine for devtool launchers: versions of the devtool, or of Node.js. */
+export type InstallKind = 'devtool' | 'node'
+
+/** A version installed by the application on a machine. */
+export interface Install {
+  kind: InstallKind
+  /** The version, such as `1.3.1` for the devtool or `v24.23.0` for Node.js. */
+  version: string
+  /** The launchers of the configuration that run it. */
+  usedBy: string[]
+}
+
+/** The versions installed by the application on one machine. */
+export interface HostInstalls {
+  /** The machine: `local` or `wsl:<distro>`. */
+  host: string
+  hostLabel: string
+  /** The versions of the devtool then of Node.js, newest first. */
+  installs: Install[]
+  /** Why they could not be read, null when they were. */
+  error: string | null
+}
+
+/** A node program found on a machine. */
+export interface NodeProgram {
+  path: string
+  /** Its version, such as `v24.19.0`, null when it gave none. */
+  version: string | null
+}
+
+/** The Node.js a devtool launcher can run with on a machine. */
+export interface NodeChoices {
+  /** The node program of the login shell, null when it has none. */
+  login: NodeProgram | null
+  /** The lines of Node.js the application can install, newest first; empty when they could not be read. */
+  managed: { major: number, latest: string }[]
+  /** The releases of Node.js installed by the application, newest first. */
+  installed: string[]
+  /** The node programs found in the usual places. */
+  system: NodeProgram[]
+  /** Why some choices could not be read, null when all were. */
+  error: string | null
 }
 
 /** A problem of the configuration file, at a path of its keys. */
@@ -198,6 +267,14 @@ export interface DesktopApi {
   onLogs: (listener: (chunk: LogChunk) => void) => () => void
   /** Does what was offered while the update still stands there: restarts on a version ready, or opens the page of a version to download. */
   applyUpdate: (offered: 'ready' | 'manual') => Promise<void>
+  /** Lists the versions of the devtool a launcher can run, on this machine or in a WSL distribution. */
+  devtoolVersions: (wsl: string) => Promise<DevtoolVersions>
+  /** Lists the Node.js a devtool launcher can run with, on this machine or in a WSL distribution. */
+  nodeChoices: (wsl: string) => Promise<NodeChoices>
+  /** Lists the versions installed by the application on each machine running launchers. */
+  installs: () => Promise<HostInstalls[]>
+  /** Removes a version installed by the application from a machine, refused while a launcher uses it. */
+  removeInstall: (host: string, kind: InstallKind, version: string) => Promise<void>
 }
 
 /** Names of the IPC channels between the preload and the main process. */
@@ -219,5 +296,9 @@ export const CHANNELS = {
   followLogs: 'logs:follow',
   stopLogs: 'logs:stop',
   logs: 'logs:chunk',
-  applyUpdate: 'update:apply'
+  applyUpdate: 'update:apply',
+  devtoolVersions: 'devtool:versions',
+  nodeChoices: 'devtool:node-choices',
+  installs: 'devtool:installs',
+  removeInstall: 'devtool:remove-install'
 } as const

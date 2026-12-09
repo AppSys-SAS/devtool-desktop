@@ -1,22 +1,45 @@
 import fs from 'node:fs/promises'
 import { type ScalarTag, type Tags, isMap, isNode, isScalar, parseDocument, visit } from 'yaml'
 import type { ConfigProblem, LauncherPorts } from '../../shared/api'
+import { DEFAULT_CONFIG_FOLDER, MIN_NODE_MAJOR } from '../../shared/devtool'
 
-/** A launcher of the configuration, validated. */
-export interface LauncherConfig {
+/** What every launcher of the configuration has, validated. */
+interface LauncherBase {
   /** Key of the launcher, naming its log and process group files. */
   slug: string
   /** Label shown instead of the slug. */
   name: string | null
-  /** Folder the command runs in; `~` is the home folder. */
-  folder: string
-  /** Program and arguments. */
-  command: string[]
   ports: LauncherPorts
   env: Record<string, string>
   /** WSL distribution running the command, on Windows. */
   wsl: string | null
 }
+
+/** A launcher running a command of its own. */
+export interface CommandLauncherConfig extends LauncherBase {
+  type: 'command'
+  /** Folder the command runs in; `~` is the home folder. */
+  folder: string
+  /** Program and arguments. */
+  command: string[]
+}
+
+/** A launcher running a version of the devtool that the application installs. */
+export interface DevtoolLauncherConfig extends LauncherBase {
+  type: 'devtool'
+  /** The version of the devtool, such as `1.3.1`. */
+  version: string
+  /** The configuration folder of the devtool; `~` is the home folder. */
+  configFolder: string
+  /**
+   * The Node.js running the devtool: a major version managed by the application, such as `24`, the path of a node
+   * program, or null for the one of the login shell.
+   */
+  node: string | null
+}
+
+/** A launcher of the configuration, validated. */
+export type LauncherConfig = CommandLauncherConfig | DevtoolLauncherConfig
 
 /** The configuration file, read. */
 export interface LoadedConfig {
@@ -45,7 +68,47 @@ export const PORT_OPTIONS: Record<keyof LauncherPorts, string> = {
   dns: '--dns-port'
 }
 
-const LAUNCHER_KEYS = new Set(['name', 'folder', 'command', 'ports', 'env', 'wsl'])
+/** Pattern of a version of the devtool: a release, or a preview such as `2.0.0-beta.1`. */
+export const VERSION = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z.-]{1,64})?$/
+
+/** Name of the package of the devtool on npm. */
+export const DEVTOOL_PACKAGE = '@appsys-sas/devtool'
+
+/** Pattern of a release of Node.js, such as `v24.23.0`. */
+export const NODE_RELEASE = /^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$/
+
+/** Keys of a launcher, by type, every type having the common keys. */
+const LAUNCHER_KEYS: Record<LauncherConfig['type'], ReadonlySet<string>> = {
+  command: new Set(['type', 'name', 'folder', 'command', 'ports', 'env', 'wsl']),
+  devtool: new Set(['type', 'name', 'version', 'configFolder', 'node', 'ports', 'env', 'wsl'])
+}
+
+/** Message of a key that the type of its launcher does not have. */
+const UNKNOWN_KEY_MESSAGES: Record<LauncherConfig['type'], string> = {
+  command: 'unknown key: use type, name, folder, command, ports, env or wsl',
+  devtool: 'unknown key: a devtool launcher has type, name, version, configFolder, node, ports, env and wsl'
+}
+
+/**
+ * Tells whether a text is a home-relative or absolute path.
+ * @param value The text.
+ * @returns True for `~`, a path starting with `~/`, or an absolute path, without NUL.
+ */
+function isUserPath (value: string): boolean {
+  return !value.includes('\0') && (value.startsWith('/') || value === '~' || value.startsWith('~/'))
+}
+
+/**
+ * Tells which Node.js a devtool launcher runs with.
+ * @param node The `node` value of the launcher, trimmed.
+ * @returns The line of Node.js managed by the application, the path of a node program, or the one of the login shell.
+ */
+export function nodeChoice (node: string | null): { kind: 'managed', major: number } | { kind: 'path', path: string } | { kind: 'login' } {
+  if (node === null) {
+    return { kind: 'login' }
+  }
+  return /^[0-9]+$/.test(node) ? { kind: 'managed', major: Number(node) } : { kind: 'path', path: node }
+}
 
 /** Tags of the numbers of the YAML core schema. */
 const NUMBER_TAGS = new Set(['tag:yaml.org,2002:int', 'tag:yaml.org,2002:float'])
@@ -193,25 +256,44 @@ function validateLauncher (slug: string, value: unknown, problems: ConfigProblem
     problems.push({ path: at, message: 'the key must be letters, digits, - and _, starting with a letter or digit, at most 64 characters' })
   }
   if (!isRecord(value)) {
-    problems.push({ path: at, message: 'must be a map with at least folder and command' })
+    problems.push({ path: at, message: 'must be a map with at least folder and command, or type devtool and version' })
     return null
   }
+  const { type, name, folder, command, version, configFolder, node, wsl } = value
+  if (type !== undefined && type !== null && type !== 'command' && type !== 'devtool') {
+    problems.push({ path: `${at}.type`, message: 'must be command, the default, or devtool' })
+    return null
+  }
+  const kind = type === 'devtool' ? 'devtool' : 'command'
   for (const key of Object.keys(value)) {
-    if (!LAUNCHER_KEYS.has(key)) {
-      problems.push({ path: `${at}.${key}`, message: 'unknown key: use name, folder, command, ports, env or wsl' })
+    if (!LAUNCHER_KEYS[kind].has(key)) {
+      problems.push({ path: `${at}.${key}`, message: UNKNOWN_KEY_MESSAGES[kind] })
     }
   }
-  const { name, folder, command, wsl } = value
   if (name !== undefined && name !== null && typeof name !== 'string') {
     problems.push({ path: `${at}.name`, message: 'must be a text' })
   }
-  if (typeof folder !== 'string' || !folder.trim() || folder.includes('\0')) {
-    problems.push({ path: `${at}.folder`, message: 'is required: the folder the command runs in' })
-  }
-  const validCommand = Array.isArray(command) && command.length > 0 && command.every(part => typeof part === 'string' && !part.includes('\0'))
-  const program = validCommand ? (command[0] as string).trim() : ''
-  if (!program || program.startsWith('-')) {
-    problems.push({ path: `${at}.command`, message: 'is required: a list of texts, the program then its arguments, such as [pnpm, dev]; the program cannot start with -' })
+  if (kind === 'command') {
+    if (typeof folder !== 'string' || !folder.trim() || folder.includes('\0')) {
+      problems.push({ path: `${at}.folder`, message: 'is required: the folder the command runs in' })
+    }
+    const validCommand = Array.isArray(command) && command.length > 0 && command.every(part => typeof part === 'string' && !part.includes('\0'))
+    const program = validCommand ? (command[0] as string).trim() : ''
+    if (!program || program.startsWith('-')) {
+      problems.push({ path: `${at}.command`, message: 'is required: a list of texts, the program then its arguments, such as [pnpm, dev]; the program cannot start with -' })
+    }
+  } else {
+    if (typeof version !== 'string' || !VERSION.test(version.trim())) {
+      problems.push({ path: `${at}.version`, message: 'is required: a version of the devtool, such as 1.3.1' })
+    }
+    if (!isUserPath(typeof configFolder === 'string' ? configFolder.trim() : '')) {
+      problems.push({ path: `${at}.configFolder`, message: `is required: the configuration folder of the devtool, absolute or starting with ~, such as ${DEFAULT_CONFIG_FOLDER}` })
+    }
+    const nodeText = typeof node === 'string' ? node.trim() : null
+    const choice = nodeChoice(nodeText || null)
+    if ((node !== undefined && node !== null && !nodeText) || (choice.kind === 'managed' && (choice.major < MIN_NODE_MAJOR || choice.major > 999)) || (choice.kind === 'path' && (choice.path === '~' || !isUserPath(choice.path)))) {
+      problems.push({ path: `${at}.node`, message: `must be a long-term support line of Node.js installed by the application, ${MIN_NODE_MAJOR} or later, such as ${MIN_NODE_MAJOR}, or the path of a node program, absolute or starting with ~/` })
+    }
   }
   if (wsl !== undefined && wsl !== null && (typeof wsl !== 'string' || !DISTRO.test(wsl))) {
     problems.push({ path: `${at}.wsl`, message: 'must be the name of a WSL distribution, such as Ubuntu' })
@@ -221,15 +303,16 @@ function validateLauncher (slug: string, value: unknown, problems: ConfigProblem
   if (problems.length > before) {
     return null
   }
-  return {
+  const base = {
     slug,
     name: typeof name === 'string' && name.trim() ? name.trim() : null,
-    folder: (folder as string).trim(),
-    command: command as string[],
     ports,
     env,
     wsl: typeof wsl === 'string' ? wsl : null
   }
+  return kind === 'command'
+    ? { ...base, type: 'command', folder: (folder as string).trim(), command: command as string[] }
+    : { ...base, type: 'devtool', version: (version as string).trim(), configFolder: (configFolder as string).trim(), node: typeof node === 'string' ? node.trim() : null }
 }
 
 /**
@@ -370,17 +453,26 @@ export async function loadConfig (file: string): Promise<LoadedConfig> {
 }
 
 /**
- * Gives the program and arguments a launcher runs: its command, then its ports as options.
- * @param launcher The launcher.
- * @returns The arguments, the program first.
+ * Gives the options passing ports to a devtool.
+ * @param ports The ports.
+ * @returns The options and their values, in the order of `PORT_OPTIONS`.
  */
-export function launcherArguments (launcher: LauncherConfig): string[] {
-  const args = [...launcher.command]
+export function portArguments (ports: LauncherPorts): string[] {
+  const args: string[] = []
   for (const [key, option] of Object.entries(PORT_OPTIONS) as [keyof LauncherPorts, string][]) {
-    const port = launcher.ports[key]
+    const port = ports[key]
     if (port !== undefined) {
       args.push(option, String(port))
     }
   }
   return args
+}
+
+/**
+ * Gives the program and arguments a command launcher runs: its command, then its ports as options.
+ * @param launcher The launcher.
+ * @returns The arguments, the program first.
+ */
+export function launcherArguments (launcher: CommandLauncherConfig): string[] {
+  return [...launcher.command, ...portArguments(launcher.ports)]
 }

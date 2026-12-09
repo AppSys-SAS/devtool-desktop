@@ -1,5 +1,5 @@
 import { type IpcMainInvokeEvent, Menu, app, clipboard, dialog, ipcMain, shell } from 'electron'
-import { CHANNELS, type ChromeColors, type LauncherDraft, type Panel, type SaveResult, type TabNavigation, type TabState, type UiState } from '../shared/api'
+import { CHANNELS, type ChromeColors, type DevtoolVersions, type LauncherDraft, type NodeChoices, type Panel, type SaveResult, type TabNavigation, type TabState, type UiState } from '../shared/api'
 import type { AppWindow } from './app-window'
 import { themeColors } from './app-window'
 import { deriveChromeColors } from './chrome-colors'
@@ -10,6 +10,7 @@ import { hostLabel } from './hosts'
 import { probeIdentity } from './identity'
 import { isSameDevtool } from './instances'
 import type { LogFollower } from './launchers/logs'
+import type { Releases } from './launchers/releases'
 import { type LauncherService, carryMatches } from './launchers/service'
 import { CHECK_FOR_UPDATES_LABEL, type MenuActions, type TabAction, applicationMenu, tabMenu } from './menu'
 import { badgeNeedsSetting, externalHandling, originOf, rateLimit, waitingGrew } from './policy'
@@ -32,6 +33,8 @@ export interface ControllerParts {
   window: AppWindow
   discovery: Discovery
   launchers: LauncherService
+  /** The versions of the devtool and the lines of Node.js published. */
+  releases: Releases
   windowState: WindowState
   /** Session of the devtool pages. */
   session: Electron.Session
@@ -52,14 +55,34 @@ function openLatestRelease (): void {
 /**
  * Tells whether a value is a panel the window can open.
  * @param value The value received from the window.
- * @returns True for the settings or the logs of a launcher.
+ * @returns True for the settings, the logs of a launcher or the form starting a new devtool.
  */
 function isPanel (value: unknown): value is Panel {
   if (typeof value !== 'object' || value === null) {
     return false
   }
   const panel = value as Record<string, unknown>
-  return panel.kind === 'settings' || (panel.kind === 'logs' && typeof panel.slug === 'string')
+  return panel.kind === 'settings' || panel.kind === 'launch' || (panel.kind === 'logs' && typeof panel.slug === 'string')
+}
+
+/**
+ * Gives the value of a settled promise.
+ * @param result The outcome of the promise.
+ * @param fallback The value when it was rejected.
+ * @returns Its value, the fallback when rejected.
+ */
+function settledValue<T> (result: PromiseSettledResult<T>, fallback: T): T {
+  return result.status === 'fulfilled' ? result.value : fallback
+}
+
+/**
+ * Tells why settled promises were rejected.
+ * @param results The outcomes of the promises.
+ * @returns Their reasons as one sentence, null when none was rejected.
+ */
+function settledErrors (results: readonly PromiseSettledResult<unknown>[]): string | null {
+  const reasons = results.flatMap(result => result.status === 'rejected' ? [result.reason instanceof Error ? result.reason.message : String(result.reason)] : [])
+  return reasons.length ? `${reasons.join('; ')}.` : null
 }
 
 /**
@@ -871,6 +894,17 @@ export class Controller {
         this._parts.updater?.apply(openLatestRelease, offered)
       }
     })
+    handle(CHANNELS.devtoolVersions, async (wsl): Promise<DevtoolVersions> => {
+      const [available, installed] = await Promise.allSettled([this._parts.releases.devtool.items(), launchers.installedVersions(text(wsl), 'devtool')])
+      return { available: settledValue(available, []), installed: settledValue(installed, []), error: settledErrors([available, installed]) }
+    })
+    handle(CHANNELS.nodeChoices, async (wsl): Promise<NodeChoices> => {
+      const [managed, installed, programs] = await Promise.allSettled([this._parts.releases.node.items(), launchers.installedVersions(text(wsl), 'node'), launchers.nodePrograms(text(wsl))])
+      const { login, system } = settledValue(programs, { login: null, system: [] })
+      return { login, managed: settledValue(managed, []), installed: settledValue(installed, []), system, error: settledErrors([managed, installed, programs]) }
+    })
+    handle(CHANNELS.installs, () => launchers.installs())
+    handle(CHANNELS.removeInstall, (host, kind, version) => launchers.removeInstall(text(host), kind === 'node' ? 'node' : 'devtool', text(version)))
     handle(CHANNELS.openConfigFile, async () => {
       const file = launchers.config.file
       await ensureConfigFile(file)

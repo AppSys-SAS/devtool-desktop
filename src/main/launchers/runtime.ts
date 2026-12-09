@@ -3,7 +3,8 @@ import { accessSync, constants } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { hostEnvironment, runProcess } from '../process'
+import { dataFolder as appDataFolder } from '../paths'
+import { type RunResult, hostEnvironment, runProcess } from '../process'
 import type { WslClient } from '../wsl'
 import type { LauncherConfig } from './config'
 import { type LogFollower, type LogListener, followFile, followProcess } from './logs'
@@ -55,13 +56,17 @@ export interface LauncherRuntime {
    * @returns The state of each launcher, null when it could not be read.
    */
   status: (slugs: readonly string[]) => Promise<Map<string, GroupState> | null>
+  /** The data folder of the application on the machine, null when scripts resolve it themselves. */
+  readonly dataFolder: string | null
   /**
    * Starts a launcher, which records its process group before its login shell starts, unless the group it recorded
    * before still runs.
    * @param launcher The launcher.
+   * @param nodeRelease For a devtool launcher on a line of Node.js managed by the application, its newest release, null
+   * when unknown.
    * @returns Resolves once the command is started.
    */
-  start: (launcher: LauncherConfig) => Promise<void>
+  start: (launcher: LauncherConfig, nodeRelease?: string | null) => Promise<void>
   /**
    * Stops a launcher: SIGINT to its process group, SIGKILL after the grace period.
    * @param slug The launcher.
@@ -75,6 +80,14 @@ export interface LauncherRuntime {
    * @returns The follower.
    */
   followLogs: (slug: string, listener: LogListener) => LogFollower
+  /**
+   * Runs a POSIX shell script on the machine.
+   * @param script The script.
+   * @param timeoutMs Longest run.
+   * @returns Its exit code and output.
+   * @throws When the machine cannot run it now, such as a WSL distribution that does not run.
+   */
+  runScript: (script: string, timeoutMs: number) => Promise<RunResult>
 }
 
 /** Timing of a runtime, shorter in tests. */
@@ -234,18 +247,22 @@ export class LocalRuntime implements LauncherRuntime {
 
   private readonly _timing: RuntimeTiming
 
+  readonly dataFolder: string
+
   /**
    * Runs launchers with their files in a folder, every command in the environment of a terminal.
    * @param stateFolder The folder of the logs and pid files.
    * @param env The environment of the application.
    * @param home The home folder, where login shells start.
    * @param timing The grace period and poll interval of stops.
+   * @param dataFolder The data folder of the application, holding the versions it installs.
    */
-  constructor (stateFolder: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir(), timing: RuntimeTiming = DEFAULT_TIMING) {
+  constructor (stateFolder: string, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir(), timing: RuntimeTiming = DEFAULT_TIMING, dataFolder: string = appDataFolder(env, home)) {
     this._stateFolder = stateFolder
     this._env = hostEnvironment(env)
     this._home = home
     this._timing = timing
+    this.dataFolder = dataFolder
   }
 
   /**
@@ -262,9 +279,11 @@ export class LocalRuntime implements LauncherRuntime {
    * Starts a launcher through the login shell of the user, in a new session and process group, its output going to
    * its log, emptied first.
    * @param launcher The launcher.
+   * @param nodeRelease For a devtool launcher on a line of Node.js managed by the application, its newest release, null
+   * when unknown.
    * @returns Resolves once the command recorded its process group, ended, or took too long to.
    */
-  async start (launcher: LauncherConfig): Promise<void> {
+  async start (launcher: LauncherConfig, nodeRelease: string | null = null): Promise<void> {
     await fs.mkdir(this._stateFolder, { recursive: true, mode: 0o700 })
     const states = await this.status([launcher.slug])
     if (!states) {
@@ -278,7 +297,7 @@ export class LocalRuntime implements LauncherRuntime {
     try {
       const env = {
         ...commandEnvironment(this._env),
-        [LAUNCH_VARIABLE]: launchScript(launcher),
+        [LAUNCH_VARIABLE]: launchScript(launcher, this.dataFolder, nodeRelease),
         [PID_FILE_VARIABLE]: path.join(this._stateFolder, `${launcher.slug}.pid`)
       }
       await new Promise<void>((resolve, reject) => {
@@ -325,6 +344,16 @@ export class LocalRuntime implements LauncherRuntime {
   followLogs (slug: string, listener: LogListener): LogFollower {
     return followFile(path.join(this._stateFolder, `${slug}.log`), LOG_LINES, listener)
   }
+
+  /**
+   * Runs a POSIX shell script on this machine, in the environment of a terminal.
+   * @param script The script.
+   * @param timeoutMs Longest run.
+   * @returns Its exit code and output.
+   */
+  runScript (script: string, timeoutMs: number): Promise<RunResult> {
+    return runProcess('/bin/sh', ['-c', script], { timeoutMs, env: this._env })
+  }
 }
 
 /** Runs launchers inside a WSL distribution, each through a `wsl.exe` living as long as its command. */
@@ -334,6 +363,8 @@ export class WslRuntime implements LauncherRuntime {
   private readonly _client: WslClient
 
   private readonly _timing: RuntimeTiming
+
+  readonly dataFolder = null
 
   /**
    * Runs launchers in a distribution.
@@ -367,11 +398,13 @@ export class WslRuntime implements LauncherRuntime {
   /**
    * Starts a launcher in the distribution, starting the distribution when needed.
    * @param launcher The launcher.
+   * @param nodeRelease For a devtool launcher on a line of Node.js managed by the application, its newest release, null
+   * when unknown.
    * @returns Resolves once the command recorded its process group, ended, or took too long to.
    * @throws When `wsl.exe` ended before the command recorded its process group.
    */
-  async start (launcher: LauncherConfig): Promise<void> {
-    const child = await this._client.spawnDetached(this._distro, wslStartScript(launcher))
+  async start (launcher: LauncherConfig, nodeRelease: string | null = null): Promise<void> {
+    const child = await this._client.spawnDetached(this._distro, wslStartScript(launcher, nodeRelease))
     let ended = false
     child.once('exit', () => {
       ended = true
@@ -432,6 +465,24 @@ export class WslRuntime implements LauncherRuntime {
         follower?.close()
       }
     }
+  }
+
+  /**
+   * Runs a POSIX shell script in the distribution while it runs, so that reading it never starts it.
+   * @param script The script.
+   * @param timeoutMs Longest run.
+   * @returns Its exit code and output.
+   * @throws When the distribution does not run, or the running distributions could not be listed.
+   */
+  async runScript (script: string, timeoutMs: number): Promise<RunResult> {
+    const running = await this.isRunning()
+    if (running === null) {
+      throw new Error('the running WSL distributions could not be listed')
+    }
+    if (!running) {
+      throw new Error(`the WSL distribution ${this._distro} is not running`)
+    }
+    return this._client.run(this._distro, script, timeoutMs)
   }
 
   /**

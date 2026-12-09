@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import EmptyState from './components/EmptyState.vue'
 import TabPlaceholder from './components/TabPlaceholder.vue'
+import LaunchPanel from './components/launchers/LaunchPanel.vue'
 import LogsPanel from './components/logs/LogsPanel.vue'
 import SettingsPanel from './components/settings/SettingsPanel.vue'
 import TabStrip from './components/tabs/TabStrip.vue'
@@ -16,12 +17,23 @@ const logsLauncher = computed(() => {
   return panel?.kind === 'logs' ? state.value?.launchers.find(launcher => launcher.slug === panel.slug) ?? null : null
 })
 const settingsOpen = computed(() => state.value?.panel?.kind === 'settings')
+const launchOpen = computed(() => state.value?.panel?.kind === 'launch')
 
 /**
  * Opens the settings, or closes them when open.
  */
 function toggleSettings (): void {
   void (settingsOpen.value ? desktop.closePanel() : desktop.openPanel({ kind: 'settings' }))
+}
+
+/**
+ * Shows the logs of a launcher just saved, then starts it, so that its install is seen.
+ * @param slug The launcher.
+ * @returns Resolves once the start is asked.
+ */
+async function startLaunched (slug: string): Promise<void> {
+  await desktop.openPanel({ kind: 'logs', slug })
+  await desktop.startLauncher(slug)
 }
 </script>
 
@@ -35,6 +47,7 @@ function toggleSettings (): void {
       :selected="state.selected"
       :title-bar="state.titleBar"
       :settings-open="settingsOpen"
+      :launch-open="launchOpen"
       :chrome="state.chrome"
       :navigation="state.navigation"
       :update="state.update"
@@ -43,10 +56,16 @@ function toggleSettings (): void {
       @navigate="step => desktop.navigate(step)"
       @menu="(key, x, y) => desktop.showTabMenu(key, x, y)"
       @settings="toggleSettings"
+      @launch="desktop.openPanel({ kind: 'launch' })"
     />
     <main class="min-h-0 flex-1">
+      <LaunchPanel
+        v-if="launchOpen"
+        @close="desktop.closePanel()"
+        @launched="startLaunched"
+      />
       <SettingsPanel
-        v-if="settingsOpen"
+        v-else-if="settingsOpen"
         :launchers="state.launchers"
         @close="desktop.closePanel()"
         @start="slug => desktop.startLauncher(slug)"
@@ -70,6 +89,7 @@ function toggleSettings (): void {
         @restart="slug => desktop.restartLauncher(slug)"
         @logs="slug => desktop.openPanel({ kind: 'logs', slug })"
         @settings="desktop.openPanel({ kind: 'settings' })"
+        @launch="desktop.openPanel({ kind: 'launch' })"
       />
       <TabPlaceholder
         v-else-if="selectedTab && !selectedTab.pageShown"

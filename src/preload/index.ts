@@ -52,7 +52,11 @@ const api: DesktopApi = {
   followLogs: slug => call(CHANNELS.followLogs, slug),
   stopLogs: () => call(CHANNELS.stopLogs),
   onLogs: listener => subscribe<LogChunk>(CHANNELS.logs, listener),
-  applyUpdate: offered => call(CHANNELS.applyUpdate, offered)
+  applyUpdate: offered => call(CHANNELS.applyUpdate, offered),
+  devtoolVersions: wsl => call(CHANNELS.devtoolVersions, wsl),
+  nodeChoices: wsl => call(CHANNELS.nodeChoices, wsl),
+  installs: () => call(CHANNELS.installs),
+  removeInstall: (host, kind, version) => call(CHANNELS.removeInstall, host, kind, version)
 }
 
 contextBridge.exposeInMainWorld('desktop', api)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MonitorOff } from '@lucide/vue'
+import { MonitorOff, Plus } from '@lucide/vue'
 import type { LauncherState } from '../../../shared/api'
 import StatusDot from './StatusDot.vue'
 import LauncherActions from './launchers/LauncherActions.vue'
@@ -14,6 +14,7 @@ const emit = defineEmits<{
   restart: [slug: string]
   logs: [slug: string]
   settings: []
+  launch: []
 }>()
 </script>
 
@@ -69,13 +70,23 @@ const emit = defineEmits<{
         Add launchers to start your devtools from here.
       </p>
 
-      <button
-        type="button"
-        class="button button-ghost mt-4 text-muted-foreground"
-        @click="emit('settings')"
-      >
-        Open settings
-      </button>
+      <div class="mt-4 flex items-center gap-2">
+        <button
+          type="button"
+          class="button button-secondary"
+          @click="emit('launch')"
+        >
+          <Plus class="size-3.5" />
+          New devtool
+        </button>
+        <button
+          type="button"
+          class="button button-ghost text-muted-foreground"
+          @click="emit('settings')"
+        >
+          Open settings
+        </button>
+      </div>
     </div>
   </section>
 </template>

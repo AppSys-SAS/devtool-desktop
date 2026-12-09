@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
-import type { ConfigProblem, ConfigView, LauncherDraft } from '../../../shared/api'
+import type { ConfigProblem, ConfigView, LauncherDraft, LauncherType } from '../../../shared/api'
+import { DEFAULT_CONFIG_FOLDER } from '../../../shared/devtool'
 
 /** A launcher of the form. */
 export interface DraftEntry {
@@ -45,10 +46,29 @@ export function useLauncherSettings () {
   }
 
   /**
-   * Adds an empty launcher to the form.
+   * Adds an empty launcher to the form, the configuration folder of the devtool filled in.
+   * @param type What the launcher runs.
+   * @param slug Its key.
+   * @returns The entry added.
    */
-  function add (): void {
-    entries.value.push({ id: nextId++, isNew: true, draft: { slug: '', name: '', folder: '', command: [], ports: {}, env: [], wsl: '' } })
+  function add (type: LauncherType = 'command', slug = ''): DraftEntry {
+    const entry: DraftEntry = { id: nextId++, isNew: true, draft: { slug, type, name: '', folder: '', command: [], version: '', configFolder: DEFAULT_CONFIG_FOLDER, node: '', ports: {}, env: [], wsl: '' } }
+    entries.value.push(entry)
+    return entry
+  }
+
+  /**
+   * Gives a key that no launcher of the form has, from a base.
+   * @param base The base.
+   * @returns The base, else the base followed by the first free number from 2.
+   */
+  function freeSlug (base: string): string {
+    const taken = new Set(entries.value.map(entry => entry.draft.slug.toLowerCase()))
+    let slug = base
+    for (let index = 2; taken.has(slug.toLowerCase()); index++) {
+      slug = `${base}-${index}`
+    }
+    return slug
   }
 
   /**
@@ -61,9 +81,9 @@ export function useLauncherSettings () {
 
   /**
    * Writes the launchers of the form into the configuration file.
-   * @returns Resolves once written or refused, the problems being kept.
+   * @returns Resolves once written or refused, the problems being kept, with whether the file was written.
    */
-  async function save (): Promise<void> {
+  async function save (): Promise<boolean> {
     saving.value = true
     try {
       const result = await window.desktop.saveConfig(plainDrafts(entries.value), config.value?.stamp ?? '')
@@ -71,8 +91,10 @@ export function useLauncherSettings () {
       if (result.saved) {
         await load()
       }
+      return result.saved
     } catch (error) {
       problems.value = [{ path: '', message: error instanceof Error ? error.message : String(error) }]
+      return false
     } finally {
       saving.value = false
     }
@@ -97,5 +119,5 @@ export function useLauncherSettings () {
 
   const fileProblems = computed(() => problems.value.filter(problem => !entries.value.some(entry => problemsOf(entry.draft.slug).includes(problem))))
 
-  return { config, entries, dirty, saving, fileProblems, load, add, remove, save, problemsOf, showProblem }
+  return { config, entries, dirty, saving, problems: computed(() => problems.value), fileProblems, load, add, freeSlug, remove, save, problemsOf, showProblem }
 }

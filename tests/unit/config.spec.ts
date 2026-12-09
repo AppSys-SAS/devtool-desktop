@@ -22,8 +22,106 @@ describe('parseConfig', () => {
     const config = parseConfig('config.yml', DOCUMENTED)
     expect(config.problems).toEqual([])
     expect(config.launchers).toEqual([
-      { slug: 'adt', name: 'AppSys Devtool', folder: '~/projects/devtool', command: ['pnpm', 'dev'], ports: {}, env: {}, wsl: null },
-      { slug: 'acme', name: null, folder: '~/projects/acme', command: ['yarn', 'devtool', 'server'], ports: { server: 6740, loadBalancer: 8443, dns: 5300 }, env: { FOO: 'bar' }, wsl: 'Ubuntu' }
+      { slug: 'adt', type: 'command', name: 'AppSys Devtool', folder: '~/projects/devtool', command: ['pnpm', 'dev'], ports: {}, env: {}, wsl: null },
+      { slug: 'acme', type: 'command', name: null, folder: '~/projects/acme', command: ['yarn', 'devtool', 'server'], ports: { server: 6740, loadBalancer: 8443, dns: 5300 }, env: { FOO: 'bar' }, wsl: 'Ubuntu' }
+    ])
+  })
+
+  it('reads devtool launchers: a version, a configuration folder and the Node.js running them', () => {
+    const config = parseConfig('config.yml', `launchers:
+  managed:
+    type: devtool
+    version: 1.3.1
+    configFolder: ~/.config/appsys/devtool
+    node: 24
+    ports: { server: 6740 }
+  system:
+    type: devtool
+    name: System Node
+    version: " 2.0.0-beta.1 "
+    configFolder: /etc/devtool
+    node: ~/.nvm/versions/node/v24.1.0/bin/node
+  login:
+    type: devtool
+    version: 1.0.1
+    configFolder: "~"
+  command:
+    type: command
+    folder: /x
+    command: [x]
+`)
+    expect(config.problems).toEqual([])
+    expect(config.launchers).toEqual([
+      { slug: 'managed', type: 'devtool', name: null, version: '1.3.1', configFolder: '~/.config/appsys/devtool', node: '24', ports: { server: 6740 }, env: {}, wsl: null },
+      { slug: 'system', type: 'devtool', name: 'System Node', version: '2.0.0-beta.1', configFolder: '/etc/devtool', node: '~/.nvm/versions/node/v24.1.0/bin/node', ports: {}, env: {}, wsl: null },
+      { slug: 'login', type: 'devtool', name: null, version: '1.0.1', configFolder: '~', node: null, ports: {}, env: {}, wsl: null },
+      { slug: 'command', type: 'command', name: null, folder: '/x', command: ['x'], ports: {}, env: {}, wsl: null }
+    ])
+  })
+
+  it('refuses devtool launchers whose version, folder or Node.js cannot be used, and keys of the other type', () => {
+    const config = parseConfig('config.yml', `launchers:
+  kind:
+    type: script
+    folder: /x
+    command: [x]
+  keys:
+    type: devtool
+    version: 1.3.1
+    configFolder: /c
+    folder: /x
+    command: [x]
+  latest:
+    type: devtool
+    version: latest
+    configFolder: /c
+  path:
+    type: devtool
+    version: ../1.3.1
+    configFolder: relative/folder
+  short:
+    type: devtool
+    version: 1.3
+    configFolder: /c
+  old:
+    type: devtool
+    version: 1.3.1
+    configFolder: /c
+    node: 22
+  relative:
+    type: devtool
+    version: 1.3.1
+    configFolder: /c
+    node: bin/node
+  blank:
+    type: devtool
+    version: 1.3.1
+    configFolder: /c
+    node: ""
+  home:
+    type: devtool
+    version: 1.3.1
+    configFolder: /c
+    node: "~"
+  commandKeys:
+    folder: /x
+    command: [x]
+    version: 1.3.1
+`)
+    expect(config.launchers).toEqual([])
+    expect(config.problems.map(problem => problem.path)).toEqual([
+      'launchers.kind.type',
+      'launchers.keys.folder',
+      'launchers.keys.command',
+      'launchers.latest.version',
+      'launchers.path.version',
+      'launchers.path.configFolder',
+      'launchers.short.version',
+      'launchers.old.node',
+      'launchers.relative.node',
+      'launchers.blank.node',
+      'launchers.home.node',
+      'launchers.commandKeys.version'
     ])
   })
 

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { LauncherDraft, SaveResult } from '../../src/shared/api'
 import { parseConfig } from '../../src/main/launchers/config'
 import { asDrafts, contentStamp, draftsOf, ensureConfigFile, saveLaunchers } from '../../src/main/launchers/config-file'
-import { POSIX, type TempFolders, tempFolders } from './helpers'
+import { POSIX, type TempFolders, launcherDraft, tempFolders } from './helpers'
 
 const COMMENTED = `# Devtools of this machine
 launchers:
@@ -139,7 +139,7 @@ describe('saveLaunchers', () => {
     await ensureConfigFile(file)
     const original = `launchers:\n  a:\n    folder: /x\n    ${entries}\n`
     writeFileSync(file, original)
-    const result = await save([{ slug: 'a', name: '', folder: '/x', command: ['x'], ports: {}, env: [], wsl: '' }])
+    const result = await save([launcherDraft({ slug: 'a', folder: '/x', command: ['x'] })])
     expect(result.saved).toBe(false)
     expect(result.problems.map(problem => problem.path)).toEqual([`launchers.a.${key}`])
     expect(readFileSync(file, 'utf8')).toBe(original)
@@ -231,7 +231,7 @@ describe('saveLaunchers', () => {
   ])('never replaces %s', async (_label, original, problemPath) => {
     await ensureConfigFile(file)
     writeFileSync(file, original)
-    const result = await save([{ slug: 'a', name: '', folder: '/x', command: ['x'], ports: {}, env: [], wsl: '' }])
+    const result = await save([launcherDraft({ slug: 'a', folder: '/x', command: ['x'] })])
     expect(result.saved).toBe(false)
     expect(result.problems.map(problem => problem.path)).toEqual([problemPath])
     expect(readFileSync(file, 'utf8')).toBe(original)
@@ -250,7 +250,7 @@ describe('saveLaunchers', () => {
   it('adds and removes launchers', async () => {
     await ensureConfigFile(file)
     writeFileSync(file, COMMENTED)
-    const added: LauncherDraft = { slug: 'new-one', name: '', folder: '/srv/app', command: ['npm', 'run', 'dev'], ports: {}, env: [{ key: 'A', value: 'b c' }], wsl: '' }
+    const added = launcherDraft({ slug: 'new-one', folder: '/srv/app', command: ['npm', 'run', 'dev'], env: [{ key: 'A', value: 'b c' }] })
     expect((await save([drafts()[0]!, added])).saved).toBe(true)
     const config = parseConfig(file, readFileSync(file, 'utf8'))
     expect(config.launchers.map(item => item.slug)).toEqual(['adt', 'new-one'])
@@ -266,7 +266,7 @@ describe('saveLaunchers', () => {
     expect((await save([{ ...read[0]!, folder: '/z' }, read[1]!])).saved).toBe(true)
     const config = parseConfig(file, readFileSync(file, 'utf8'))
     expect(config.problems).toEqual([])
-    expect(config.launchers.map(launcher => [launcher.slug, launcher.folder])).toEqual([['123', '/z'], ['1e3', '/b']])
+    expect(config.launchers.map(launcher => [launcher.slug, launcher.type === 'command' ? launcher.folder : null])).toEqual([['123', '/z'], ['1e3', '/b']])
     expect(readFileSync(file, 'utf8')).toContain('# kept')
   })
 
@@ -312,7 +312,7 @@ describe('saveLaunchers', () => {
   })
 
   it('creates the file and its folder', async () => {
-    const draft: LauncherDraft = { slug: 'adt', name: 'Main', folder: '~/dev', command: ['pnpm', 'dev'], ports: { server: 6730 }, env: [], wsl: '' }
+    const draft = launcherDraft({ slug: 'adt', name: 'Main', folder: '~/dev', command: ['pnpm', 'dev'], ports: { server: 6730 } })
     expect((await save([draft])).saved).toBe(true)
     expect(parseConfig(file, readFileSync(file, 'utf8')).launchers[0]).toMatchObject({ slug: 'adt', ports: { server: 6730 } })
   })
@@ -361,6 +361,51 @@ describe('saveLaunchers', () => {
   })
 })
 
+describe('saveLaunchers with devtool launchers', () => {
+  it('writes a new devtool launcher with its type, version, configuration folder and line of Node.js only', async () => {
+    const added = launcherDraft({ slug: 'devtool', type: 'devtool', folder: '/kept/in/form', command: ['x'], version: '1.3.1', configFolder: ' ~/.config/appsys/devtool ', node: '24', ports: { server: 6740 } })
+    expect(await save([added])).toEqual({ saved: true, problems: [] })
+    expect(readFileSync(file, 'utf8')).toBe('launchers:\n  devtool:\n    type: devtool\n    version: 1.3.1\n    configFolder: ~/.config/appsys/devtool\n    node: 24\n    ports:\n      server: 6740\n')
+    expect(drafts()).toEqual([launcherDraft({ slug: 'devtool', type: 'devtool', version: '1.3.1', configFolder: '~/.config/appsys/devtool', node: '24', ports: { server: 6740 } })])
+  })
+
+  it('keeps a type, a version and a line of Node.js written by hand when they do not change', async () => {
+    const text = 'launchers:\n  a:\n    type: command # explicit\n    folder: /x\n    command: [x]\n  b:\n    type: devtool\n    version: "1.3.1"\n    configFolder: /c\n    node: "24"\n  c:\n    type: devtool\n    version: 1.3.1\n    configFolder: /c\n    node: 24 # managed\n'
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, text)
+    expect(await save(drafts())).toEqual({ saved: true, problems: [] })
+    expect(readFileSync(file, 'utf8')).toBe(text)
+  })
+
+  it('switches a launcher to the devtool, removing its folder and command and keeping its comments', async () => {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, COMMENTED)
+    const [adt, acme] = drafts()
+    expect(await save([{ ...adt!, type: 'devtool', version: '1.3.1', configFolder: '/c' }, acme!])).toEqual({ saved: true, problems: [] })
+    const written = readFileSync(file, 'utf8')
+    expect(written).toContain('# The main one')
+    expect(written).toContain('name: AppSys Devtool # shown in the empty state')
+    expect(written).not.toContain('~/projects/devtool')
+    expect(parseConfig(file, written).launchers[0]).toEqual({ slug: 'adt', type: 'devtool', name: 'AppSys Devtool', version: '1.3.1', configFolder: '/c', node: null, ports: {}, env: { FOO: 'bar' }, wsl: null })
+  })
+
+  it('refuses to replace a type the settings do not know', async () => {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, 'launchers:\n  a:\n    type: script\n    folder: /x\n    command: [x]\n')
+    const result = await save(drafts())
+    expect(result.saved).toBe(false)
+    expect(result.problems).toEqual([{ path: 'launchers.a.type', message: 'holds a value the settings cannot show: fix it in the file first' }])
+    expect(readFileSync(file, 'utf8')).toContain('type: script')
+  })
+
+  it('refuses a devtool launcher without a valid version or Node.js', async () => {
+    const result = await save([launcherDraft({ slug: 'a', type: 'devtool', version: 'latest', configFolder: '/c', node: '22' })])
+    expect(result.saved).toBe(false)
+    expect(result.problems.map(problem => problem.path)).toEqual(['launchers.a.version', 'launchers.a.node'])
+    expect(existsSync(file)).toBe(false)
+  })
+})
+
 describe('ensureConfigFile', () => {
   it('creates a commented file once, never replacing an existing one', async () => {
     await ensureConfigFile(file)
@@ -373,8 +418,12 @@ describe('ensureConfigFile', () => {
 
 describe('asDrafts', () => {
   it('accepts drafts and refuses anything else', () => {
-    const draft: LauncherDraft = { slug: 'a', name: '', folder: '/x', command: ['x'], ports: { server: 1 }, env: [{ key: 'A', value: 'b' }], wsl: '' }
+    const draft = launcherDraft({ slug: 'a', folder: '/x', command: ['x'], ports: { server: 1 }, env: [{ key: 'A', value: 'b' }] })
     expect(asDrafts([draft])).toEqual([draft])
+    expect(asDrafts([{ ...draft, type: 'devtool', version: '1.3.1', configFolder: '~/c' }])).toEqual([{ ...draft, type: 'devtool', version: '1.3.1', configFolder: '~/c' }])
+    expect(asDrafts([{ ...draft, type: 'other' }])).toBeNull()
+    expect(asDrafts([{ ...draft, version: undefined }])).toBeNull()
+    expect(asDrafts([{ ...draft, configFolder: 1 }])).toBeNull()
     expect(asDrafts({})).toBeNull()
     expect(asDrafts([{ ...draft, command: 'x' }])).toBeNull()
     expect(asDrafts([{ ...draft, ports: { http: 1 } }])).toBeNull()

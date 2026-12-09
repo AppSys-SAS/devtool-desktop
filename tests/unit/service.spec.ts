@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { LauncherStatus } from '../../src/shared/api'
@@ -284,6 +284,37 @@ describe.runIf(POSIX)('LauncherService', () => {
     expect(service.list().map(item => item.slug)).toEqual(['a'])
     expect(service.config.problems).toHaveLength(1)
     expect(service.config.editable).toBe(false)
+  })
+
+  it('lists the versions it installed with the launchers using them, and removes only unused ones', async () => {
+    const data = path.join(folders.root, 'data')
+    for (const folder of ['devtools/1.3.1', 'devtools/1.2.0', 'node/v24.1.0', 'node/v24.2.0', 'node/v26.0.0']) {
+      mkdirSync(path.join(data, folder), { recursive: true })
+    }
+    const installs = createService({ dataFolder: data })
+    writeFileSync(configFile, 'launchers:\n  a:\n    name: Main\n    type: devtool\n    version: 1.3.1\n    configFolder: /c\n    node: 24\n  b:\n    type: devtool\n    version: 1.3.1\n    configFolder: /c\n')
+    await installs.refresh()
+    expect(await installs.installs()).toEqual([{
+      host: 'local',
+      hostLabel: 'Local',
+      error: null,
+      installs: [
+        { kind: 'devtool', version: '1.3.1', usedBy: ['Main', 'b'] },
+        { kind: 'devtool', version: '1.2.0', usedBy: [] },
+        { kind: 'node', version: 'v26.0.0', usedBy: [] },
+        { kind: 'node', version: 'v24.2.0', usedBy: ['Main'] },
+        { kind: 'node', version: 'v24.1.0', usedBy: [] }
+      ]
+    }])
+    await expect(installs.removeInstall('local', 'devtool', '1.3.1')).rejects.toThrow('The devtool 1.3.1 is used by Main, b: change their settings first.')
+    await expect(installs.removeInstall('local', 'node', 'v24.2.0')).rejects.toThrow('Node.js v24.2.0 is used by Main: change their settings first.')
+    await expect(installs.removeInstall('wsl:Ubuntu', 'node', 'v24.1.0')).rejects.toThrow('Runs inside WSL, on Windows only.')
+    await expect(installs.removeInstall('local', 'node', '1.2.0')).rejects.toThrow('Unknown version.')
+    await installs.removeInstall('local', 'devtool', '1.2.0')
+    await installs.removeInstall('local', 'node', 'v24.1.0')
+    expect(readdirSync(path.join(data, 'devtools'))).toEqual(['1.3.1'])
+    expect(readdirSync(path.join(data, 'node')).sort()).toEqual(['v24.2.0', 'v26.0.0'])
+    installs.dispose()
   })
 
   it('never reports a launcher of another platform as running', async () => {

@@ -373,9 +373,8 @@ export class DevtoolView {
    */
   private start (confirmed = false): void {
     this._fallback = null
-    this.open('ui', confirmed)
+    const attempt = this.open('ui', confirmed)
     if (confirmed) {
-      const attempt = this._attempt
       const url = this._addresses.ui
       setTimeout(() => {
         if (attempt === this._attempt && this._state === 'loading' && !this.view.webContents.isDestroyed()) {
@@ -391,8 +390,9 @@ export class DevtoolView {
    * the page has loaded, its history starts over from it.
    * @param target Which address.
    * @param confirmed Whether a check that just ran found the address serving the devtool, so that it is not checked again.
+   * @returns The attempt opening it.
    */
-  private open (target: 'ui' | 'local', confirmed = false): void {
+  private open (target: 'ui' | 'local', confirmed = false): number {
     const attempt = ++this._attempt
     const url = this._addresses[target]
     this._target = target
@@ -416,6 +416,7 @@ export class DevtoolView {
         }
       })
     })
+    return attempt
   }
 
   /**

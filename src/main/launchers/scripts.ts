@@ -176,14 +176,13 @@ const SWEEP_FUNCTION = `sweep() {
 }`
 
 /**
- * Downloads an address to a file with curl, else wget, a transfer that stalls for a minute or lasts more than ten
- * minutes failing.
+ * Downloads an address to a file with curl, else wget under timeout, a transfer that stalls for a minute or lasts more
+ * than ten minutes failing; without either, the download fails.
  */
 const FETCH_FUNCTION = `fetch() {
   if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 600 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then timeout 600 wget -q -T 60 -t 2 -O "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -q -T 60 -t 2 -O "$2" "$1"
-  else echo "curl or wget is needed to download Node.js." >&2; return 1; fi
+  else echo "curl, or wget with timeout, is needed to download Node.js." >&2; return 1; fi
 }`
 
 /**

@@ -257,6 +257,13 @@ describe.runIf(POSIX)('devtool launchers', () => {
     await expect(removeInstall(runtime, 'devtool', '../x')).rejects.toThrow('unknown version')
   })
 
+  it('tells which folder to delete when an installed version lost its program, never installing over it', async () => {
+    mkdirSync(path.join(data, 'devtools', '1.3.1', 'node_modules'), { recursive: true })
+    await runtime.start(devtoolLauncher())
+    await waitUntil(() => log().includes(`The devtool 1.3.1 in ${data}/devtools/1.3.1 is not a working install: delete that folder, then start again.`))
+    expect(runs()).toEqual([])
+  })
+
   it('tells when a removed version leaves files it could not delete', async () => {
     const locked = path.join(data, 'devtools', '1.0.0', 'locked')
     mkdirSync(locked, { recursive: true })

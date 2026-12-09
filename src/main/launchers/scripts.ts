@@ -302,7 +302,7 @@ function devtoolLines (launcher: DevtoolLauncherConfig, nodeRelease: string | nu
     'n=${n%%.*}',
     `case $n in ''|*[!0-9]*) echo "${NODE_NEEDED}, and $nb --version gave no version." >&2; exit 1 ;; esac`,
     `[ "$n" -ge ${MIN_NODE_MAJOR} ] || { echo "${NODE_NEEDED}, and $nb is Node.js $("$nb" --version): choose another Node.js in the settings." >&2; exit 1; }`,
-    'if [ ! -x "$b" ] && [ -e "$i/$v" ] && [ ! -x "$b" ]; then echo "The devtool $v in $i/$v is not a working install: remove it from the settings, then start again." >&2; exit 1; fi',
+    'if [ ! -x "$b" ] && [ -e "$i/$v" ] && [ ! -x "$b" ]; then echo "The devtool $v in $i/$v is not a working install: delete that folder, then start again." >&2; exit 1; fi',
     'if [ ! -x "$b" ]; then',
     '  command -v npm >/dev/null 2>&1 || { echo "npm is needed to install the devtool, and it was found neither next to $nb nor by your login shell." >&2; exit 1; }',
     '  (umask 077 && mkdir -p "$i") || exit 1',

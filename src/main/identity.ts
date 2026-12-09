@@ -118,6 +118,24 @@ export async function readLimitedText (response: Response, maxBytes: number): Pr
 }
 
 /**
+ * Confirms that an address of the interface serves the devtool of a server: both origins are asked their identity, the
+ * same origin included, and must answer the same process.
+ * @param requestIdentity Requests the identity path of an origin, null when no answer came.
+ * @param server The address of the server of the devtool.
+ * @param address The address of the interface.
+ * @returns True only when both answered the identity of the same process.
+ */
+export async function confirmAddress (requestIdentity: (origin: string) => Promise<IdentityAnswer | null>, server: string, address: string): Promise<boolean> {
+  const origins = [originOf(server), originOf(address)]
+  if (origins.some(origin => origin === null)) {
+    return false
+  }
+  const [expected, served] = (await Promise.all(origins.map(async origin => requestIdentity(origin!).catch(() => null))))
+    .map(answer => answer?.status === 200 ? parseIdentity(answer.body) : null)
+  return !!expected && !!served && served.pid === expected.pid && served.startedAt === expected.startedAt
+}
+
+/**
  * Tells whether an address of the interface serves the devtool of a server, from the identities their origins answer.
  * @param requestIdentity Requests the identity path of an origin, null when no answer came.
  * @param server The address of the server of the devtool.

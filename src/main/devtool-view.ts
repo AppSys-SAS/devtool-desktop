@@ -3,7 +3,7 @@ import { type Session, type WebFrameMain, WebContentsView } from 'electron'
 import type { TabNavigation } from '../shared/api'
 import { BADGE_CHANNEL } from '../shared/devtool-page'
 import { parseThemeColor } from './chrome-colors'
-import { type AddressCheck, checkAddress, IDENTITY_PATH, type IdentityAnswer, MAX_IDENTITY_BYTES, PROBE_TIMEOUT_MS, readLimitedText } from './identity'
+import { type AddressCheck, checkAddress, confirmAddress, IDENTITY_PATH, type IdentityAnswer, MAX_IDENTITY_BYTES, PROBE_TIMEOUT_MS, readLimitedText } from './identity'
 import { originOf, waitingCountOf } from './policy'
 import { guardDevtoolContents } from './security'
 
@@ -121,6 +121,9 @@ export class DevtoolView {
 
   /** Whether a check of the public address is in progress. */
   private _rechecking = false
+
+  /** Counts the resets of the checks of the public address, so that a check begun before one does not reschedule them. */
+  private _recheckSchedule = 0
 
   /** Whether the current load of the public address was started by a check of it, not on purpose. */
   private _fromRecheck = false
@@ -332,27 +335,31 @@ export class DevtoolView {
     }
     this._rechecking = true
     const attempt = this._attempt
-    void checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, this._addresses.ui).then(check => {
+    const schedule = this._recheckSchedule
+    void confirmAddress(async origin => this.requestIdentity(origin), this._addresses.server, this._addresses.ui).then(confirmed => {
       this._rechecking = false
       if (attempt !== this._attempt || this.view.webContents.isDestroyed()) {
         return
       }
-      if (check === 'same') {
+      if (confirmed) {
         this._fromRecheck = true
         this.start(true)
         return
       }
-      this._recheckDelay = Math.min(RECHECK_MAX_MS, this._recheckDelay * 2)
-      this._recheckAt = Date.now() + this._recheckDelay
+      if (schedule === this._recheckSchedule) {
+        this._recheckDelay = Math.min(RECHECK_MAX_MS, this._recheckDelay * 2)
+        this._recheckAt = Date.now() + this._recheckDelay
+      }
     })
   }
 
   /**
    * Lets the next round check the public address of a page shown from the address on this machine at once, the checks
    * after it waiting again from their first wait, as after the system wakes up, when the network that failed it comes
-   * back within seconds.
+   * back within seconds; a check already running when it is asked no longer changes that schedule.
    */
   recheckPublicSoon (): void {
+    this._recheckSchedule++
     this._recheckAt = 0
     this._recheckDelay = RECHECK_FIRST_MS
   }

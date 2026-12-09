@@ -3,7 +3,7 @@ import { type Session, type WebFrameMain, WebContentsView } from 'electron'
 import type { TabNavigation } from '../shared/api'
 import { BADGE_CHANNEL } from '../shared/devtool-page'
 import { parseThemeColor } from './chrome-colors'
-import { checkAddress, IDENTITY_PATH, type IdentityAnswer, PROBE_TIMEOUT_MS } from './identity'
+import { type AddressCheck, checkAddress, confirmAddress, IDENTITY_PATH, type IdentityAnswer, MAX_IDENTITY_BYTES, PROBE_TIMEOUT_MS, readLimitedText } from './identity'
 import { originOf, waitingCountOf } from './policy'
 import { guardDevtoolContents } from './security'
 
@@ -49,8 +49,14 @@ const RETRY_FIRST_MS = 5000
 /** Longest wait before a failed page is opened again. */
 const RETRY_MAX_MS = 60_000
 
-/** Largest identity body read from an address of the interface. */
-const MAX_IDENTITY_CHARACTERS = 64 * 1024
+/** First wait before a page shown from the address on this machine checks the public address again. */
+const RECHECK_FIRST_MS = 5000
+
+/** Longest wait between two checks of the public address of a page shown from the address on this machine. */
+const RECHECK_MAX_MS = 30 * 60_000
+
+/** Longest load of a public address opened again by a check, after which the page goes back to this machine. */
+const RECOVERY_TIMEOUT_MS = 30_000
 
 /** The addresses of a devtool. */
 export interface InterfaceAddresses {
@@ -64,8 +70,9 @@ export interface InterfaceAddresses {
 
 /**
  * The page of one devtool, kept alive while its tab exists. It opens the public address of the interface first, and
- * its address on this machine when the main frame fails to load the public one before showing a page, until the next
- * load. An address that answers another identity than the server of the devtool counts as failed before it is loaded.
+ * its address on this machine when the main frame fails to load the public one before showing a page; it then checks
+ * the public address from time to time, and opens it again once it answers the identity of the devtool. An address
+ * that answers another identity than the server of the devtool counts as failed before it is loaded.
  */
 export class DevtoolView {
   readonly view: WebContentsView
@@ -105,6 +112,21 @@ export class DevtoolView {
 
   /** The attempt whose address is being loaded, whose history starts over once its page has loaded. */
   private _historyReset = 0
+
+  /** When the public address of a page shown from the address on this machine is checked again, epoch milliseconds. */
+  private _recheckAt = 0
+
+  /** Wait between two checks of the public address, doubled after each one that does not bring it back. */
+  private _recheckDelay = RECHECK_FIRST_MS
+
+  /** Whether a check of the public address is in progress. */
+  private _rechecking = false
+
+  /** Counts the resets of the checks of the public address, so that a check begun before one does not reschedule them. */
+  private _recheckSchedule = 0
+
+  /** Whether the current load of the public address was started by a check of it, not on purpose. */
+  private _fromRecheck = false
 
   private readonly _onState: () => void
 
@@ -151,9 +173,12 @@ export class DevtoolView {
         this._leaving = event.url
       }
     })
-    contents.on('did-navigate', () => {
+    contents.on('did-navigate', (_event, url, httpResponseCode) => {
       this._committed = this._attempt
       this.setWaiting(0)
+      if (this._fromRecheck && this._target === 'ui' && httpResponseCode >= 400) {
+        this.fail(this._attempt, url, 0, `HTTP_${httpResponseCode}`, `${url} answered HTTP ${httpResponseCode}.`)
+      }
     })
     contents.on('ipc-message', (event, channel, value) => {
       if (channel === BADGE_CHANNEL) {
@@ -276,6 +301,8 @@ export class DevtoolView {
     this._addresses = { ...addresses }
     this._retries = 0
     this._retryAt = 0
+    this._recheckDelay = RECHECK_FIRST_MS
+    this._fromRecheck = false
     this.start()
   }
 
@@ -297,6 +324,47 @@ export class DevtoolView {
   }
 
   /**
+   * Checks the public address of a page shown from the address on this machine once its wait is over, and opens the
+   * public address again when it answers the identity of the devtool; otherwise the next check waits twice as long, up
+   * to half an hour, the page staying as it is.
+   * @param now The time, epoch milliseconds.
+   */
+  recheckPublic (now: number = Date.now()): void {
+    if (this._state !== 'loaded' || this._target !== 'local' || this._fallback === null || this._rechecking || now < this._recheckAt) {
+      return
+    }
+    this._rechecking = true
+    const attempt = this._attempt
+    const schedule = this._recheckSchedule
+    void confirmAddress(async origin => this.requestIdentity(origin), this._addresses.server, this._addresses.ui).then(confirmed => {
+      this._rechecking = false
+      if (attempt !== this._attempt || this.view.webContents.isDestroyed()) {
+        return
+      }
+      if (confirmed) {
+        this._fromRecheck = true
+        this.start(true)
+        return
+      }
+      if (schedule === this._recheckSchedule) {
+        this._recheckDelay = Math.min(RECHECK_MAX_MS, this._recheckDelay * 2)
+        this._recheckAt = Date.now() + this._recheckDelay
+      }
+    })
+  }
+
+  /**
+   * Lets the next round check the public address of a page shown from the address on this machine at once, the checks
+   * after it waiting again from their first wait, as after the system wakes up, when the network that failed it comes
+   * back within seconds; a check already running when it is asked no longer changes that schedule.
+   */
+  recheckPublicSoon (): void {
+    this._recheckSchedule++
+    this._recheckAt = 0
+    this._recheckDelay = RECHECK_FIRST_MS
+  }
+
+  /**
    * Gives the origins of the devtool, where its page may navigate.
    * @returns The origins of its addresses.
    */
@@ -306,11 +374,21 @@ export class DevtoolView {
   }
 
   /**
-   * Opens the public address of the interface.
+   * Opens the public address of the interface; one opened on a check that just ran counts as failed when it has not
+   * loaded in time.
+   * @param confirmed Whether a check that just ran found it serving the devtool, so that it is opened without another.
    */
-  private start (): void {
+  private start (confirmed = false): void {
     this._fallback = null
-    this.open('ui')
+    const attempt = this.open('ui', confirmed)
+    if (confirmed) {
+      const url = this._addresses.ui
+      setTimeout(() => {
+        if (attempt === this._attempt && this._state === 'loading' && !this.view.webContents.isDestroyed()) {
+          this.fail(attempt, url, 0, 'ERR_TIMED_OUT', `${url} did not load within ${RECOVERY_TIMEOUT_MS / 1000} seconds.`)
+        }
+      }, RECOVERY_TIMEOUT_MS)
+    }
   }
 
   /**
@@ -318,8 +396,10 @@ export class DevtoolView {
    * one failing at once; the page loading meanwhile is stopped, so that none of its events count for this attempt. Once
    * the page has loaded, its history starts over from it.
    * @param target Which address.
+   * @param confirmed Whether a check that just ran found the address serving the devtool, so that it is not checked again.
+   * @returns The attempt opening it.
    */
-  private open (target: 'ui' | 'local'): void {
+  private open (target: 'ui' | 'local', confirmed = false): number {
     const attempt = ++this._attempt
     const url = this._addresses[target]
     this._target = target
@@ -327,7 +407,8 @@ export class DevtoolView {
     this.setWaiting(0)
     this.setState('loading')
     this.view.webContents.stop()
-    void checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, url).then(check => {
+    const checked: Promise<AddressCheck> = confirmed ? Promise.resolve('same') : checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, url)
+    void checked.then(check => {
       if (attempt !== this._attempt || this.view.webContents.isDestroyed()) {
         return
       }
@@ -342,19 +423,20 @@ export class DevtoolView {
         }
       })
     })
+    return attempt
   }
 
   /**
    * Requests the identity path of an origin through the session of the devtool pages, so that it trusts the
    * certificates its pages trust, following no redirect.
    * @param origin The origin.
-   * @returns Its answer, null when none came in time.
+   * @returns Its answer, null when none came in time or the identity it answered is larger than an identity can be.
    */
   private async requestIdentity (origin: string): Promise<IdentityAnswer | null> {
     try {
       const response = await this._session.fetch(new URL(IDENTITY_PATH, origin).href, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
-      const body = response.status === 200 ? (await response.text()).slice(0, MAX_IDENTITY_CHARACTERS) : ''
-      return { status: response.status, body }
+      const body = response.status === 200 ? await readLimitedText(response, MAX_IDENTITY_BYTES) : ''
+      return body === null ? null : { status: response.status, body }
     } catch {
       return null
     }
@@ -362,8 +444,9 @@ export class DevtoolView {
 
   /**
    * Handles a main frame that failed to load: the address on this machine is opened when the public address failed
-   * before showing a page, else the page is failed, the error page it shows never counting as loaded, and opened again
-   * later. A failure of an earlier attempt, or reported twice, is ignored.
+   * before showing a page, or at any time when it was opened again by a check while the page was shown from this
+   * machine; else the page is failed, the error page it shows never counting as loaded, and opened again later. A
+   * failure of an earlier attempt, or reported twice, is ignored.
    * @param attempt The attempt that failed.
    * @param url The address that failed.
    * @param code The network error code.
@@ -379,8 +462,13 @@ export class DevtoolView {
     this._committed = 0
     this.setWaiting(0)
     const message = explanation ?? (this._leaving ? `${url} redirects to ${originOf(this._leaving) ?? this._leaving}, outside the devtool.` : loadErrorMessage(url, code, description))
-    if (this._target === 'ui' && !shown && this._addresses.local !== this._addresses.ui) {
+    if (this._target === 'ui' && (!shown || this._fromRecheck) && this._addresses.local !== this._addresses.ui) {
       this._fallback = message
+      if (this._fromRecheck) {
+        this._recheckDelay = Math.min(RECHECK_MAX_MS, this._recheckDelay * 2)
+        this._fromRecheck = false
+      }
+      this._recheckAt = Date.now() + this._recheckDelay
       this.open('local')
       return
     }
@@ -427,13 +515,17 @@ export class DevtoolView {
 
   /**
    * Changes the page state, telling the owner; the first page loaded for the address being loaded starts its history
-   * over.
+   * over, and a public address loaded brings the wait between checks of it back to its first value.
    * @param state The new state.
    */
   private setState (state: PageState): void {
     if (state === 'loaded') {
       this._error = null
       this._retries = 0
+      if (this._target === 'ui') {
+        this._recheckDelay = RECHECK_FIRST_MS
+        this._fromRecheck = false
+      }
       if (this._historyReset === this._attempt) {
         this._historyReset = 0
         this.view.webContents.navigationHistory.clear()

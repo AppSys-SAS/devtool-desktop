@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkAddress, type IdentityAnswer } from '../../src/main/identity'
+import { checkAddress, confirmAddress, type IdentityAnswer, readLimitedText } from '../../src/main/identity'
 
 const SERVER = 'http://127.0.0.1:6730'
 const ADDRESS = 'https://devtool.example.dev/'
@@ -72,5 +72,45 @@ describe('checkAddress', () => {
     const { request, asked } = answering({ status: 200, body: JSON.stringify(IDENTITY) })
     await checkAddress(request, `${SERVER}/some/path`, 'https://devtool.example.dev/app/')
     expect(asked.sort()).toEqual(['http://127.0.0.1:6730', 'https://devtool.example.dev'])
+  })
+})
+
+describe('confirmAddress', () => {
+  it('confirms an address only when it answers the identity of the server, asking it even on the origin of the server', async () => {
+    const same = answering({ status: 200, body: JSON.stringify(IDENTITY) })
+    expect(await confirmAddress(same.request, SERVER, ADDRESS)).toBe(true)
+    expect(same.asked.sort()).toEqual(['http://127.0.0.1:6730', 'https://devtool.example.dev'])
+
+    const onServer = answering(null, null)
+    expect(await confirmAddress(onServer.request, SERVER, `${SERVER}/ui`)).toBe(false)
+    expect(onServer.asked).toEqual(['http://127.0.0.1:6730', 'http://127.0.0.1:6730'])
+
+    expect(await confirmAddress(answering(null).request, SERVER, ADDRESS)).toBe(false)
+    expect(await confirmAddress(answering({ status: 503, body: '' }).request, SERVER, ADDRESS)).toBe(false)
+    expect(await confirmAddress(answering({ status: 200, body: JSON.stringify({ ...IDENTITY, pid: 1 }) }).request, SERVER, ADDRESS)).toBe(false)
+    expect(await confirmAddress(answering({ status: 200, body: JSON.stringify(IDENTITY) }, null).request, SERVER, ADDRESS)).toBe(false)
+    expect(await confirmAddress(answering({ status: 200, body: JSON.stringify(IDENTITY) }).request, SERVER, 'not an address')).toBe(false)
+  })
+})
+
+describe('readLimitedText', () => {
+  it('reads a body up to the limit, and stops reading a larger one', async () => {
+    expect(await readLimitedText(new Response('{"pid":1}'), 64)).toBe('{"pid":1}')
+    expect(await readLimitedText(new Response(null), 64)).toBe('')
+
+    let pulled = 0
+    let cancelled = false
+    const endless = new ReadableStream<Uint8Array>({
+      pull: controller => {
+        pulled++
+        controller.enqueue(new Uint8Array(1024))
+      },
+      cancel: () => {
+        cancelled = true
+      }
+    })
+    expect(await readLimitedText(new Response(endless), 4096)).toBeNull()
+    expect(cancelled).toBe(true)
+    expect(pulled).toBeLessThanOrEqual(6)
   })
 })

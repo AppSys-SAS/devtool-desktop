@@ -11,7 +11,8 @@ export const ICON_PATH = '/app-icon'
 /** Longest wait for a devtool server to answer. */
 export const PROBE_TIMEOUT_MS = 1500
 
-const MAX_IDENTITY_BYTES = 64 * 1024
+/** Largest identity answer read from a devtool or an address of its interface. */
+export const MAX_IDENTITY_BYTES = 64 * 1024
 
 const MAX_ICON_BYTES = 1024 * 1024
 
@@ -88,6 +89,51 @@ export type AddressCheck = 'same' | 'other' | 'unknown'
 
 /** The status of a server that has no such path, which a devtool always has. */
 const NOT_FOUND = 404
+
+/**
+ * Reads the body of a response as text, never holding more than a number of bytes of it.
+ * @param response The response.
+ * @param maxBytes Largest body read.
+ * @returns The text, null when the body is larger, its reading then stopped.
+ */
+export async function readLimitedText (response: Response, maxBytes: number): Promise<string | null> {
+  const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader()
+  if (!reader) {
+    return ''
+  }
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) {
+      return new TextDecoder().decode(Buffer.concat(chunks))
+    }
+    size += value.byteLength
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    chunks.push(value)
+  }
+}
+
+/**
+ * Confirms that an address of the interface serves the devtool of a server: both origins are asked their identity, the
+ * same origin included, and must answer the same process.
+ * @param requestIdentity Requests the identity path of an origin, null when no answer came.
+ * @param server The address of the server of the devtool.
+ * @param address The address of the interface.
+ * @returns True only when both answered the identity of the same process.
+ */
+export async function confirmAddress (requestIdentity: (origin: string) => Promise<IdentityAnswer | null>, server: string, address: string): Promise<boolean> {
+  const origins = [originOf(server), originOf(address)]
+  if (origins.some(origin => origin === null)) {
+    return false
+  }
+  const [expected, served] = (await Promise.all(origins.map(async origin => requestIdentity(origin!).catch(() => null))))
+    .map(answer => answer?.status === 200 ? parseIdentity(answer.body) : null)
+  return !!expected && !!served && served.pid === expected.pid && served.startedAt === expected.startedAt
+}
 
 /**
  * Tells whether an address of the interface serves the devtool of a server, from the identities their origins answer.

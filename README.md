@@ -125,7 +125,9 @@ The tab opens the interface address the server answers, not the one of the file,
 `uiUrl`, the public address of the devtool's host (such as `https://devtool.example.dev`) when it has one, else its
 address on this machine. When the page cannot load it (the name does not resolve, its certificate is not trusted,
 the load balancer is stopped), the tab opens `localUrl`, the address on this machine, and shows a warning sign whose
-tooltip tells why; Reload tries the public address again. When neither loads, the tab tells why instead of the page,
+tooltip tells why. The tab then checks the public address again by itself, about 5 seconds later, then twice as long
+after each check that fails, up to half an hour, and again from 5 seconds after the computer wakes up, and opens it
+again once it answers; Reload tries it at once. When neither loads, the tab tells why instead of the page,
 and opens it again after 5 seconds, then waits twice as long after each failure, up to a minute. When the address
 redirects to another site, the tab says so instead of opening that site in your browser.
 

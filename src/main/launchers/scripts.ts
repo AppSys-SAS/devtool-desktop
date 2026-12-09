@@ -1,4 +1,6 @@
-import { type LauncherConfig, launcherArguments } from './config'
+import type { InstallKind } from '../../shared/api'
+import { MIN_NODE_MAJOR, majorOf } from '../../shared/devtool'
+import { type CommandLauncherConfig, DEVTOOL_PACKAGE, type DevtoolLauncherConfig, type LauncherConfig, NODE_RELEASE, launcherArguments, nodeChoice, portArguments } from './config'
 
 /** Variable holding the script a launcher's login shell runs, so that no shell has to quote it. */
 export const LAUNCH_VARIABLE = 'DEVTOOL_DESKTOP_LAUNCH'
@@ -105,6 +107,28 @@ function stateFolderLines (stateFolder: string | null): string {
   ].join('\n')
 }
 
+/** Folders of the versions the application installs, in its data folder. */
+const INSTALL_FOLDERS: Record<InstallKind, string> = { devtool: 'devtools', node: 'node' }
+
+/** Variable of a script holding the folder of the versions of each kind. */
+const INSTALL_VARIABLES: Record<InstallKind, string> = { devtool: 'i', node: 'j' }
+
+/**
+ * Writes the lines setting the folders of the versions the application installs in a script.
+ * @param dataFolder The data folder of the application, null to resolve it in the shell from `XDG_DATA_HOME` like the
+ * application does.
+ * @returns The lines setting `i`, the folder of the versions of the devtool, and `j`, that of the releases of Node.js.
+ */
+function installFoldersLines (dataFolder: string | null): string {
+  return [
+    ...dataFolder !== null
+      ? [`a=${shellQuote(dataFolder)}`]
+      : ['x=${XDG_DATA_HOME:-}', 'case $x in /*) ;; *) x=$HOME/.local/share ;; esac', 'a=$x/appsys/devtool-desktop'],
+    `i=$a/${INSTALL_FOLDERS.devtool}`,
+    `j=$a/${INSTALL_FOLDERS.node}`
+  ].join('\n')
+}
+
 /**
  * Writes the script starting a launcher in the process group it leads: unless the group recorded in the file named by
  * `PID_FILE_VARIABLE` still runs, it records its own group there, then becomes the login shell given as first
@@ -128,29 +152,255 @@ export function sessionScript (): string {
   ].join('\n')
 }
 
+/** Age, in minutes, after which a folder left by an interrupted install or removal is deleted. */
+const LEFTOVER_MINUTES = 1440
+
+/** Address of the releases of Node.js. */
+const NODE_DIST_URL = 'https://nodejs.org/dist'
+
+/** Message telling which Node.js the devtool needs. */
+const NODE_NEEDED = `Node.js ${MIN_NODE_MAJOR} or later is needed to run the devtool`
+
+/** Deletes, in the folder given, what interrupted installs and removals left more than a day ago. */
+const SWEEP_FUNCTION = `sweep() {
+  find "$1" -maxdepth 1 \\( -name '.*.install.*' -o -name '.*.remove.*' \\) -mmin +${LEFTOVER_MINUTES} -exec rm -rf {} + 2>/dev/null
+}`
+
+/** Downloads an address to a file with curl, else wget. */
+const FETCH_FUNCTION = `fetch() {
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+  else echo "curl or wget is needed to download Node.js." >&2; return 1; fi
+}`
+
 /**
- * Writes the script a launcher's login shell runs: it goes to the folder, sets the environment and runs the command,
- * through `fnm exec` when the folder pins a Node version and fnm is installed.
- * @param launcher The launcher.
- * @returns The POSIX shell script.
+ * Installs the release `$r` of Node.js in `$j/$r` from nodejs.org: the archive of this system is checked against the
+ * checksums of the release, unpacked in a folder of its own, then renamed, so that an interrupted or failed install never
+ * leaves the release installed.
  */
-export function launchScript (launcher: LauncherConfig): string {
+const INSTALL_NODE_FUNCTION = `install_node() {
+  case $(uname -s) in Darwin) o=darwin ;; Linux) o=linux ;; *) echo "Node.js cannot be installed on $(uname -s): choose another Node.js in the settings." >&2; return 1 ;; esac
+  case $(uname -m) in x86_64|amd64) c=x64 ;; arm64|aarch64) c=arm64 ;; *) echo "Node.js cannot be installed on $(uname -m): choose another Node.js in the settings." >&2; return 1 ;; esac
+  if [ "$o" = linux ] && ls /lib/ld-musl-* >/dev/null 2>&1; then echo "nodejs.org has no Node.js for this musl system: choose another Node.js in the settings." >&2; return 1; fi
+  f=node-$r-$o-$c
+  (umask 077 && mkdir -p "$j") || return 1
+  sweep "$j"
+  t=$(mktemp -d "$j/.$r.install.XXXXXX") || return 1
+  trap 'rm -rf "$t"; exit 130' INT TERM HUP
+  echo "Installing Node.js $r in $j/$r"
+  if fetch "${NODE_DIST_URL}/$r/SHASUMS256.txt" "$t/sums" && fetch "${NODE_DIST_URL}/$r/$f.tar.gz" "$t/$f.tar.gz"; then
+    s=$(awk -v f="$f.tar.gz" '$2 == f { print $1 }' "$t/sums")
+    h=$({ sha256sum "$t/$f.tar.gz" 2>/dev/null || shasum -a 256 "$t/$f.tar.gz"; } | cut -d ' ' -f 1)
+    if [ -z "$s" ] || [ "$s" != "$h" ]; then echo "The download of Node.js $r does not match its checksum." >&2
+    elif tar -xzf "$t/$f.tar.gz" -C "$t" && [ -x "$t/$f/bin/node" ]; then "$t/$f/bin/node" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$t/$f" "$j/$r" 2>/dev/null
+    fi
+  fi
+  rm -rf "$t"
+  trap - INT TERM HUP
+  [ -x "$j/$r/bin/node" ]
+}`
+
+/**
+ * Writes the lines choosing the node program of a devtool launcher, setting `nb`: the one of the login shell, a node
+ * program given by its path, or the newest installed release of a line of Node.js managed by the application, the
+ * release given being installed first unless it is.
+ * @param launcher The launcher.
+ * @param nodeRelease The newest release of its line of Node.js managed by the application, null when unknown.
+ * @returns The lines.
+ */
+function nodeProgramLines (launcher: DevtoolLauncherConfig, nodeRelease: string | null): string[] {
+  const choice = nodeChoice(launcher.node)
+  if (choice.kind === 'login') {
+    return [
+      'nb=$(command -v node 2>/dev/null) || nb=',
+      `case $nb in /*) ;; *) echo ${shellQuote(`${NODE_NEEDED}, and node was not found by your login shell: choose a Node.js in the settings.`)} >&2; exit 1 ;; esac`
+    ]
+  }
+  if (choice.kind === 'path') {
+    return [
+      `nb=${folderExpression(choice.path)}`,
+      '[ -f "$nb" ] && [ -x "$nb" ] || { echo "The node program $nb cannot be run: choose another Node.js in the settings." >&2; exit 1; }'
+    ]
+  }
+  return [
+    FETCH_FUNCTION,
+    INSTALL_NODE_FUNCTION,
+    `m=${choice.major}`,
+    `r=${shellQuote(nodeRelease !== null && NODE_RELEASE.test(nodeRelease) && majorOf(nodeRelease) === choice.major ? nodeRelease : '')}`,
+    'if [ -n "$r" ] && [ ! -x "$j/$r/bin/node" ]; then install_node || echo "Node.js $r could not be installed." >&2; fi',
+    'nb= bm=-1 bp=-1',
+    'for d in "$j"/v"$m".*; do',
+    '  [ -x "$d/bin/node" ] || continue',
+    '  s=${d##*/}',
+    '  s=${s#v"$m".}',
+    '  mi=${s%%.*}',
+    '  pa=${s#*.}',
+    '  case $mi.$pa in *[!0-9.]*|.*|*.) continue ;; esac',
+    '  if [ "$mi" -gt "$bm" ] || { [ "$mi" -eq "$bm" ] && [ "$pa" -gt "$bp" ]; }; then nb=$d/bin/node bm=$mi bp=$pa; fi',
+    'done',
+    '[ -n "$nb" ] || { echo "Node.js $m is not installed and could not be: check the connection to nodejs.org, then start again." >&2; exit 1; }'
+  ]
+}
+
+/**
+ * Writes the lines of a command launcher: they go to its folder, set its environment and run its command, through
+ * `fnm exec` when the folder pins a Node version and fnm is installed.
+ * @param launcher The launcher.
+ * @param exports The lines exporting its environment.
+ * @returns The lines.
+ */
+function commandLines (launcher: CommandLauncherConfig, exports: string[]): string[] {
   const args = launcherArguments(launcher).map(shellQuote).join(' ')
-  const lines = [
-    `unset ${LAUNCH_VARIABLE}`,
-    'unset CDPATH',
+  return [
     `cd -- ${folderExpression(launcher.folder)} || exit 1`,
     'set --',
-    'if [ -f .node-version ]; then set -- "$PWD/.node-version"; elif [ -f .nvmrc ]; then set -- "$PWD/.nvmrc"; fi'
-  ]
-  for (const [key, value] of Object.entries(launcher.env)) {
-    lines.push(`export ${key}=${shellQuote(value)}`)
-  }
-  lines.push(
+    'if [ -f .node-version ]; then set -- "$PWD/.node-version"; elif [ -f .nvmrc ]; then set -- "$PWD/.nvmrc"; fi',
+    ...exports,
     `if [ "$#" -gt 0 ] && command -v fnm >/dev/null 2>&1; then exec fnm exec --using="$1" -- ${args}; fi`,
     `exec ${args}`
-  )
-  return lines.join('\n')
+  ]
+}
+
+/**
+ * Writes the lines of a devtool launcher: they set its environment, choose its node program and check that it runs the
+ * devtool, install its version with the npm of that Node.js unless installed, then run the devtool server on its
+ * configuration folder with that node program. An install goes to a folder of its own, renamed to the folder of the
+ * version once complete, so that an interrupted or failed install never leaves the version installed; of two installs
+ * of a version at once, the first renamed is kept.
+ * @param launcher The launcher.
+ * @param dataFolder The data folder of the application, null to resolve it in the shell.
+ * @param nodeRelease The newest release of its line of Node.js managed by the application, null when unknown.
+ * @param exports The lines exporting its environment.
+ * @returns The lines.
+ */
+function devtoolLines (launcher: DevtoolLauncherConfig, dataFolder: string | null, nodeRelease: string | null, exports: string[]): string[] {
+  const args = portArguments(launcher.ports).map(shellQuote).join(' ')
+  return [
+    'cd -- "$HOME" || exit 1',
+    ...exports,
+    installFoldersLines(dataFolder),
+    `v=${shellQuote(launcher.version)}`,
+    'b=$i/$v/node_modules/.bin/devtool',
+    SWEEP_FUNCTION,
+    ...nodeProgramLines(launcher, nodeRelease),
+    'PATH=${nb%/*}:$PATH',
+    'export PATH',
+    'n=$("$nb" --version 2>/dev/null) || n=',
+    'n=${n#v}',
+    'n=${n%%.*}',
+    `case $n in ''|*[!0-9]*) echo "${NODE_NEEDED}, and $nb --version gave no version." >&2; exit 1 ;; esac`,
+    `[ "$n" -ge ${MIN_NODE_MAJOR} ] || { echo "${NODE_NEEDED}, and $nb is Node.js $("$nb" --version): choose another Node.js in the settings." >&2; exit 1; }`,
+    'if [ ! -x "$b" ]; then',
+    '  if [ -e "$i/$v" ]; then echo "The devtool $v in $i/$v is not a working install: remove it from the settings, then start again." >&2; exit 1; fi',
+    '  command -v npm >/dev/null 2>&1 || { echo "npm is needed to install the devtool, and it was found neither next to $nb nor by your login shell." >&2; exit 1; }',
+    '  (umask 077 && mkdir -p "$i") || exit 1',
+    '  sweep "$i"',
+    '  t=$(mktemp -d "$i/.$v.install.XXXXXX") || exit 1',
+    '  trap \'rm -rf "$t"; exit 130\' INT TERM HUP',
+    `  echo "Installing ${DEVTOOL_PACKAGE}@$v in $i/$v"`,
+    `  if ! npm install --prefix "$t" --no-audit --no-fund --no-update-notifier "${DEVTOOL_PACKAGE}@$v" || [ ! -x "$t/node_modules/.bin/devtool" ]; then`,
+    '    rm -rf "$t"',
+    '    echo "The install of the devtool $v failed: see the output of npm above." >&2',
+    '    exit 1',
+    '  fi',
+    '  "$nb" -e \'require("node:fs").renameSync(process.argv[1], process.argv[2])\' "$t" "$i/$v" 2>/dev/null',
+    '  rm -rf "$t"',
+    '  trap - INT TERM HUP',
+    '  [ -x "$b" ] || { echo "The devtool $v could not be installed in $i/$v." >&2; exit 1; }',
+    'fi',
+    `exec "$nb" "$b" --config-folder ${folderExpression(launcher.configFolder)} server${args ? ` ${args}` : ''}`
+  ]
+}
+
+/**
+ * Writes the script a launcher's login shell runs: the lines of its command, or of the devtool it runs.
+ * @param launcher The launcher.
+ * @param dataFolder The data folder of the application, null to resolve it in the shell.
+ * @param nodeRelease For a devtool launcher on a line of Node.js managed by the application, its newest release, null
+ * when unknown.
+ * @returns The POSIX shell script.
+ */
+export function launchScript (launcher: LauncherConfig, dataFolder: string | null, nodeRelease: string | null = null): string {
+  const exports = Object.entries(launcher.env).map(([key, value]) => `export ${key}=${shellQuote(value)}`)
+  return [
+    `unset ${LAUNCH_VARIABLE}`,
+    'unset CDPATH',
+    ...launcher.type === 'command' ? commandLines(launcher, exports) : devtoolLines(launcher, dataFolder, nodeRelease, exports)
+  ].join('\n')
+}
+
+/**
+ * Writes the script listing the versions of a kind the application installed, one folder name a line.
+ * @param dataFolder The data folder of the application, null to resolve it in the shell.
+ * @param kind The kind of versions.
+ * @returns The POSIX shell script.
+ */
+export function installsScript (dataFolder: string | null, kind: InstallKind): string {
+  const folder = INSTALL_VARIABLES[kind]
+  return [
+    installFoldersLines(dataFolder),
+    `[ -d "$${folder}" ] || exit 0`,
+    `for f in "$${folder}"/*; do [ -d "$f" ] && printf '%s\\n' "\${f##*/}"; done`,
+    'exit 0'
+  ].join('\n')
+}
+
+/**
+ * Writes the script removing a version the application installed, unless a process runs it: the version is first
+ * moved to a folder of its own, so that it is never seen half removed.
+ * @param dataFolder The data folder of the application, null to resolve it in the shell.
+ * @param kind The kind of the version.
+ * @param version The version.
+ * @returns The POSIX shell script, printing `removed`, `missing`, `in-use`, or `unknown` when the processes could not be
+ * listed.
+ */
+export function removeInstallScript (dataFolder: string | null, kind: InstallKind, version: string): string {
+  return [
+    installFoldersLines(dataFolder),
+    `k=$${INSTALL_VARIABLES[kind]}`,
+    `v=${shellQuote(version)}`,
+    '[ -e "$k/$v" ] || { echo missing; exit 0; }',
+    'p=$(ps -A -ww -o args= 2>/dev/null) || { echo unknown; exit 0; }',
+    'case $p in *"$k/$v/"*) echo in-use; exit 0 ;; esac',
+    't=$(mktemp -d "$k/.$v.remove.XXXXXX") || exit 1',
+    'mv -- "$k/$v" "$t/" || { rmdir "$t"; exit 1; }',
+    'rm -rf "$t"',
+    'echo removed'
+  ].join('\n')
+}
+
+/** Places where Node.js installers and version managers put node programs, globs allowed. */
+const NODE_PLACES = [
+  '/opt/homebrew/bin/node',
+  '/usr/local/bin/node',
+  '/usr/bin/node',
+  '/opt/homebrew/opt/node@*/bin/node',
+  '"$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin/node',
+  '"${XDG_DATA_HOME:-$HOME/.local/share}/fnm/node-versions"/*/installation/bin/node',
+  '"$HOME/.fnm/node-versions"/*/installation/bin/node',
+  '"${NVM_DIR:-$HOME/.nvm}/versions/node"/*/bin/node',
+  '"$HOME/.volta/tools/image/node"/*/bin/node',
+  '"${ASDF_DATA_DIR:-$HOME/.asdf}/installs/nodejs"/*/bin/node',
+  '"${XDG_DATA_HOME:-$HOME/.local/share}/mise/installs/node"/*/bin/node'
+]
+
+/**
+ * Writes the script listing the node programs of a machine, one `<where>\t<path>\t<version>` line each: the one the
+ * login shell finds, where `login`, then those found in the usual places of installers and version managers, where
+ * `system`; the version is empty when the program gave none.
+ * @returns The POSIX shell script.
+ */
+export function nodeProgramsScript (): string {
+  return [
+    LOGIN_SHELL_LINES,
+    'l=$("$u" -l -c \'command -v node\' </dev/null 2>/dev/null | tail -n 1)',
+    'case $l in /*) [ -x "$l" ] && printf \'login\\t%s\\t%s\\n\' "$l" "$("$l" --version 2>/dev/null)" ;; esac',
+    `for n in ${NODE_PLACES.join(' ')}; do`,
+    '  [ -f "$n" ] && [ -x "$n" ] || continue',
+    '  printf \'system\\t%s\\t%s\\n\' "$n" "$("$n" --version 2>/dev/null)"',
+    'done',
+    'exit 0'
+  ].join('\n')
 }
 
 /**
@@ -216,9 +466,11 @@ export function stopScript (slug: string, stateFolder: string | null, graceMs: n
  * Writes the script starting a launcher inside WSL: it truncates the log, then runs the session script with the user's
  * login shell in a new session, waited for so that the `wsl.exe` running the script lives as long as the devtool.
  * @param launcher The launcher.
+ * @param nodeRelease For a devtool launcher on a line of Node.js managed by the application, its newest release, null
+ * when unknown.
  * @returns The POSIX shell script.
  */
-export function wslStartScript (launcher: LauncherConfig): string {
+export function wslStartScript (launcher: LauncherConfig, nodeRelease: string | null = null): string {
   const pidFile = `"$d"/${shellQuote(`${launcher.slug}.pid`)}`
   const logFile = `"$d"/${shellQuote(`${launcher.slug}.log`)}`
   return [
@@ -229,7 +481,7 @@ export function wslStartScript (launcher: LauncherConfig): string {
     `if group_alive ${pidFile}; then exit 0; fi`,
     `(umask 077 && : >${logFile}) || exit 1`,
     LOGIN_SHELL_LINES,
-    `${LAUNCH_VARIABLE}=${shellQuote(launchScript(launcher))}`,
+    `${LAUNCH_VARIABLE}=${shellQuote(launchScript(launcher, null, nodeRelease))}`,
     `${PID_FILE_VARIABLE}=${pidFile}`,
     `export ${LAUNCH_VARIABLE} ${PID_FILE_VARIABLE}`,
     'w=',

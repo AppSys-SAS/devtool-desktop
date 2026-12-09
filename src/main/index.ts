@@ -1,11 +1,12 @@
 import path from 'node:path'
-import { app, autoUpdater as nativeUpdater, dialog, nativeTheme, session } from 'electron'
+import { app, autoUpdater as nativeUpdater, dialog, nativeTheme, net, session } from 'electron'
 import electronUpdater from 'electron-updater'
 import { AppWindow, preloadPath } from './app-window'
 import { Controller } from './controller'
 import { devtoolPreloadPath } from './devtool-view'
 import { Discovery } from './discovery'
 import { type HostSource, LocalHostSource, WslHostSource } from './hosts'
+import { Releases } from './launchers/releases'
 import { LauncherService } from './launchers/service'
 import { configFile, instancesFolder, stateFolder } from './paths'
 import { denyPermissions, grantDevtoolPermissions } from './security'
@@ -47,11 +48,13 @@ async function main (): Promise<void> {
     sources.push(wslSource)
   }
   const discovery = new Discovery({ sources, keep: devtool => controller?.keeps(devtool) ?? false })
+  const releases = new Releases((url, init) => net.fetch(url, init))
   const launchers = new LauncherService({
     configFile: configFile(),
     stateFolder: stateFolder(),
     platform: process.platform,
-    wsl
+    wsl,
+    nodeRelease: major => releases.nodeRelease(major)
   })
 
   const mainFolder = import.meta.dirname
@@ -65,7 +68,7 @@ async function main (): Promise<void> {
   })
   const tray = new AppTray(trayIconsFolder(mainFolder), () => window.reveal())
   const updater = app.isPackaged ? new AppUpdater(electronUpdater.autoUpdater, installs, () => controller?.showUpdate()) : null
-  controller = new Controller({ window, discovery, launchers, windowState, session: devtoolSession, devtoolPreload: devtoolPreloadPath(mainFolder), tray, updater })
+  controller = new Controller({ window, discovery, launchers, releases, windowState, session: devtoolSession, devtoolPreload: devtoolPreloadPath(mainFolder), tray, updater })
   const attached = controller
   grantDevtoolPermissions(devtoolSession, () => attached.devtoolOrigins())
   attached.attach()

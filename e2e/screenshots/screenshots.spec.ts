@@ -67,6 +67,45 @@ test.afterEach(async () => {
   sandbox.dispose()
 })
 
+test('captures the form of a new devtool and the installed versions in light and dark', async () => {
+  const home = path.join(sandbox.root, 'home')
+  const bin = path.join(sandbox.root, 'bin')
+  const data = path.join(sandbox.root, 'data')
+  mkdirSync(bin, { recursive: true })
+  mkdirSync(home, { recursive: true })
+  writeFileSync(path.join(bin, 'node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 })
+  writeFileSync(path.join(home, '.profile'), `PATH='${bin}':"$PATH"\nexport PATH\n`)
+  for (const folder of ['devtools/1.3.1', 'devtools/1.2.0', 'node/v24.23.0']) {
+    mkdirSync(path.join(data, 'appsys', 'devtool-desktop', folder), { recursive: true })
+  }
+  sandbox.env.HOME = home
+  sandbox.env.XDG_DATA_HOME = data
+  const configFile = path.join(sandbox.configHome, 'appsys', 'devtool-desktop', 'config.yml')
+  mkdirSync(path.dirname(configFile), { recursive: true })
+  writeFileSync(configFile, 'launchers:\n  devtool:\n    name: Acme Devtool\n    type: devtool\n    version: 1.3.1\n    configFolder: ~/.config/appsys/devtool\n    node: 24\n')
+
+  const electronApp = await launchApp(sandbox)
+  app = electronApp
+  await electronApp.evaluate(({ net }) => {
+    net.fetch = async (input: string | Request) => (typeof input === 'string' ? input : input.url) === 'https://nodejs.org/dist/index.json'
+      ? new Response(JSON.stringify([{ version: 'v26.1.0', lts: 'Lambda' }, { version: 'v24.23.0', lts: 'Krypton' }]))
+      : new Response(JSON.stringify({ versions: { '1.2.0': {}, '1.3.0': {}, '1.3.1': {} } }))
+  })
+  const page = await appPage(electronApp)
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(electronApp, theme)
+    await page.locator('[data-launch]').click()
+    await expect(page.locator('#launcher-devtool-2-node')).toHaveValue('26')
+    await capture(electronApp, `${theme}-launch`)
+    await page.locator('[data-close-panel]').click()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page.locator('[data-install="node:v24.23.0"]')).toContainText('Used by Acme Devtool')
+    await page.locator('[data-install="devtool:1.2.0"]').scrollIntoViewIfNeeded()
+    await capture(electronApp, `${theme}-installs`)
+    await page.locator('[data-close-panel]').click()
+  }
+})
+
 test('captures every screen in light and dark', async () => {
   const configFile = path.join(sandbox.configHome, 'appsys', 'devtool-desktop', 'config.yml')
   mkdirSync(path.dirname(configFile), { recursive: true })

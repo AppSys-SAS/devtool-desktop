@@ -50,6 +50,8 @@ on macOS, Windows (with WSL) and Linux.
   the same tab reloads.
 - **Launchers** - Declare how to start your devtools once; start, restart, stop them and follow their logs from the
   window. They keep running when you quit the application.
+- **A devtool without a project** - The + of the tab strip starts a version of the devtool you pick on a configuration
+  folder: the application installs that version, and Node.js too when you let it.
 - **Windows and WSL** - On Windows, devtools running inside your WSL distributions show up too, and launchers can run
   inside a distribution.
 - **Stays in the background** - Closing the window hides it: the application keeps running with its pages alive, from
@@ -189,14 +191,23 @@ launchers:
     ports: {server: 6740, loadBalancer: 8443, dns: 5300}
     env: {FOO: bar}
     wsl: Ubuntu                 # Windows only: run inside this distribution
+  devtool:
+    type: devtool               # a version of the devtool installed by the application
+    version: 1.3.1
+    configFolder: ~/.config/appsys/devtool
+    node: 24                    # optional: Node.js installed by the application, or the path of a node program
 ```
 
 | Key | Required | Meaning |
 |---|---|---|
+| `type` | no | `command`, the default, or `devtool`. |
 | `name` | no | Label shown instead of the key. |
-| `folder` | yes | Folder the command runs in. `~` is your home folder. |
-| `command` | yes | The program, then its arguments, as a list. Each item is passed as is, without any shell interpretation. |
-| `ports` | no | `server`, `loadBalancer`, `dns`: appended to the command as `--server-port`, `--load-balancer-port`, `--dns-port`. |
+| `folder` | command | Folder the command runs in. `~` is your home folder. |
+| `command` | command | The program, then its arguments, as a list. Each item is passed as is, without any shell interpretation. |
+| `version` | devtool | The version of `@appsys-sas/devtool` to run, such as `1.3.1`. |
+| `configFolder` | devtool | The configuration folder of the devtool, absolute or starting with `~`, passed as `--config-folder`. |
+| `node` | no | Devtool only: a major version of Node.js, 24 or later, that the application installs; or the path of a node program; left out, the `node` of your login shell. |
+| `ports` | no | `server`, `loadBalancer`, `dns`: appended to the command as `--server-port`, `--load-balancer-port`, `--dns-port`. Left out, the devtool uses those of its configuration, else 6730, 6731 and 53. |
 | `env` | no | Variables set for the command. |
 | `wsl` | no | Windows only: the WSL distribution that runs the command. |
 
@@ -240,6 +251,29 @@ A tab belongs to a launcher when the devtool's process is in the launcher's proc
 menu then shows Restart and Logs, and its Stop stops the launcher. A devtool that leaves the group it was started in
 (a server that relaunches itself detached, for instance) is not attached to its launcher: its Stop sends SIGINT to
 the devtool's process, and the launcher is stopped from the settings.
+
+### Devtool launchers
+
+A devtool launcher runs `devtool --config-folder <configFolder> server` from a version of `@appsys-sas/devtool` that
+the application installs, with no project nor command of yours. The + at the right of the tabs opens its form: pick a
+version (the menu lists those published on npm, newest first, and those already installed when npm cannot be reached),
+a configuration folder and a Node.js, then Save and start saves the launcher with the others and shows its logs.
+
+Its Node.js is one of:
+
+- a line of Node.js installed by the application, such as Node.js 24: at each start, the newest release of that line
+  is downloaded from nodejs.org unless installed, checked against the checksums of the release; without network, the
+  newest installed release of the line runs;
+- a node program found on the machine (Homebrew, `/usr/local`, fnm, nvm, Volta, asdf, mise), or any path you write
+  in the file;
+- the `node` of your login shell.
+
+The devtool needs Node.js 24 or later: the launcher says so in its log otherwise. A version of the devtool is installed
+once, with the npm of that Node.js, on its first start. Versions are installed in
+`$XDG_DATA_HOME/appsys/devtool-desktop` (`~/.local/share/appsys/devtool-desktop` by default, inside the distribution
+for a launcher with `wsl`), each in a folder of its own: an install that fails or is stopped leaves nothing behind,
+and two launchers installing the same version at once keep one install. The settings list the installed versions with
+the launchers that use them; those no launcher uses, and no running process, can be removed there.
 
 ## Windows and WSL
 

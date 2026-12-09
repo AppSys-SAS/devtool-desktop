@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, Settings } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, Plus, Settings } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import type { ChromeColors, TabNavigation, TabState, TitleBarLayout, UpdateState } from '../../../../shared/api'
 import TabItem from './TabItem.vue'
@@ -10,6 +10,7 @@ const props = defineProps<{
   selected: string | null
   titleBar: TitleBarLayout
   settingsOpen: boolean
+  launchOpen: boolean
   chrome: ChromeColors | null
   navigation: TabNavigation
   update: UpdateState
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   select: [key: string]
   menu: [key: string, x: number, y: number]
   settings: []
+  launch: []
   navigate: [step: -1 | 1]
   update: [offered: 'ready' | 'manual']
 }>()
@@ -127,6 +129,17 @@ watch([() => props.selected, () => props.tabs.length], revealSelected, { flush: 
         @menu="(x, y) => emit('menu', tab.key, x, y)"
       />
     </nav>
+    <button
+      type="button"
+      class="no-drag button button-ghost button-icon size-7 text-muted-foreground"
+      :class="{ 'bg-accent text-foreground': launchOpen }"
+      title="New devtool"
+      aria-label="New devtool"
+      data-launch
+      @click="emit('launch')"
+    >
+      <Plus class="size-4" />
+    </button>
     <button
       type="button"
       class="no-drag button button-ghost button-icon size-7 text-muted-foreground"

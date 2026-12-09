@@ -3,6 +3,7 @@ import { FileText, Plus, X } from '@lucide/vue'
 import { onMounted } from 'vue'
 import type { LauncherState } from '../../../../shared/api'
 import { useLauncherSettings } from '../../composables/useLauncherSettings'
+import InstallsSection from './InstallsSection.vue'
 import LauncherForm from './LauncherForm.vue'
 
 const props = defineProps<{
@@ -86,8 +87,10 @@ onMounted(load)
             Launchers
           </h2>
           <p class="mt-1 text-muted-foreground">
-            Each launcher runs a devtool from its folder, through your login shell, with fnm when the folder pins a Node
-            version. Ports are added to the command as --server-port, --load-balancer-port and --dns-port.
+            A devtool launcher runs a version of the devtool that the application installs, on a configuration folder,
+            with the Node.js you choose. A command launcher runs a command from its folder, through your login shell,
+            with fnm when the folder pins a Node version. Ports are added as --server-port, --load-balancer-port and
+            --dns-port.
           </p>
         </div>
 
@@ -124,7 +127,7 @@ onMounted(load)
             <button
               type="button"
               class="button button-secondary"
-              @click="add"
+              @click="add()"
             >
               <Plus class="size-3.5" />
               Add launcher
@@ -165,6 +168,8 @@ onMounted(load)
             Reload
           </button>
         </div>
+
+        <InstallsSection />
       </div>
     </div>
   </section>

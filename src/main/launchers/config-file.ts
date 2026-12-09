@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { type Document, type Node, isAlias, isCollection, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml'
-import type { ConfigProblem, LauncherDraft, LauncherPorts, SaveResult } from '../../shared/api'
+import type { ConfigProblem, LauncherDraft, LauncherPorts, LauncherType, SaveResult } from '../../shared/api'
 import { type LoadedConfig, MAX_CONFIG_BYTES, MAX_LAUNCHERS, PORT_OPTIONS, SLUG, YAML_OPTIONS, inOrder, parseConfig, readConfigText } from './config'
 
 /** Keys of a launcher the settings form edits; any other key of a launcher it saves is removed. */
-const FORM_KEYS = ['name', 'folder', 'command', 'ports', 'env', 'wsl'] as const
+const FORM_KEYS = ['type', 'name', 'folder', 'command', 'version', 'configFolder', 'node', 'ports', 'env', 'wsl'] as const
 
 /** Keys of a launcher whose text is read and written without its surrounding spaces. */
-const TRIMMED_KEYS = new Set(['name', 'folder'])
+const TRIMMED_KEYS = new Set(['name', 'folder', 'version', 'configFolder', 'node'])
+
+/** Types of launcher, the first being the one of a launcher without type. */
+const TYPES: readonly LauncherType[] = ['command', 'devtool']
 
 /**
  * Tells whether a value is a plain object.
@@ -57,9 +60,13 @@ export function draftOf (slug: string, value: unknown): LauncherDraft {
   }
   return {
     slug,
+    type: entry.type === 'devtool' ? 'devtool' : 'command',
     name: text(entry.name),
     folder: text(entry.folder),
     command: Array.isArray(entry.command) ? entry.command.map(text) : [],
+    version: text(entry.version),
+    configFolder: text(entry.configFolder),
+    node: text(entry.node),
     ports,
     env: isRecord(entry.env) ? Object.entries(entry.env).map(([key, variable]) => ({ key, value: typeof variable === 'boolean' ? String(variable) : text(variable) })) : [],
     wsl: text(entry.wsl)
@@ -107,7 +114,7 @@ export function asDrafts (value: unknown): LauncherDraft[] | null {
    * @returns True for a draft.
    */
   const isDraft = (draft: unknown): boolean => {
-    if (!isRecord(draft) || ![draft.slug, draft.name, draft.folder, draft.wsl].every(isText)) {
+    if (!isRecord(draft) || ![draft.slug, draft.name, draft.folder, draft.version, draft.configFolder, draft.node, draft.wsl].every(isText) || !TYPES.includes(draft.type as LauncherType)) {
       return false
     }
     const command = Array.isArray(draft.command) && draft.command.every(isText)
@@ -119,17 +126,31 @@ export function asDrafts (value: unknown): LauncherDraft[] | null {
 }
 
 /**
- * Gives the value a draft writes for a launcher, without the empty fields.
+ * Gives the value a draft writes for a launcher, without the empty fields nor those of the other type; the type is
+ * written for a devtool launcher only, a launcher without type running a command, and a major version of Node.js as a
+ * number.
  * @param draft The draft.
  * @returns The launcher as written in the file.
  */
 export function valueOf (draft: LauncherDraft): Record<string, unknown> {
   const value: Record<string, unknown> = {}
+  if (draft.type === 'devtool') {
+    value.type = 'devtool'
+  }
   if (draft.name.trim()) {
     value.name = draft.name.trim()
   }
-  value.folder = draft.folder.trim()
-  value.command = draft.command
+  if (draft.type === 'devtool') {
+    value.version = draft.version.trim()
+    value.configFolder = draft.configFolder.trim()
+    const node = draft.node.trim()
+    if (node) {
+      value.node = /^[0-9]{1,3}$/.test(node) ? Number(node) : node
+    }
+  } else {
+    value.folder = draft.folder.trim()
+    value.command = draft.command
+  }
   const ports = Object.fromEntries(Object.entries(draft.ports).filter(([, port]) => port !== undefined && port !== null))
   if (Object.keys(ports).length) {
     value.ports = ports
@@ -228,7 +249,8 @@ function isEmptyNode (document: Document, key: string | undefined, node: unknown
 
 /**
  * Tells whether a key of a launcher of the document already holds what the form writes, the texts read without their
- * surrounding spaces compared without them.
+ * surrounding spaces compared without them and with the text of a number of the form, and a type written as the one of
+ * a launcher without type equal to none.
  * @param document The document.
  * @param key The key of the launcher.
  * @param node The node of the file.
@@ -237,7 +259,10 @@ function isEmptyNode (document: Document, key: string | undefined, node: unknown
  */
 function sameField (document: Document, key: string, node: unknown, next: unknown): boolean {
   const current = writtenValue(document, node)
-  if (TRIMMED_KEYS.has(key) && typeof current === 'string' && current.trim() === next) {
+  if (TRIMMED_KEYS.has(key) && typeof current === 'string' && current.trim() === (typeof next === 'number' ? String(next) : next)) {
+    return true
+  }
+  if (key === 'type' && next === undefined && current === TYPES[0]) {
     return true
   }
   return next !== undefined && sameValue(document, node, next)
@@ -373,8 +398,8 @@ function shapeProblem (document: Document): ConfigProblem | null {
 
 /**
  * Lists the keys of the launchers of the form that hold, in the document, a value the form cannot show and would
- * therefore replace: a list or map instead of a text, a text instead of the list of the command or the map of the
- * ports or variables, or a list or map inside them.
+ * therefore replace: a type it does not know, a list or map instead of a text, a text instead of the list of the
+ * command or the map of the ports or variables, or a list or map inside them.
  * @param document The document.
  * @param drafts The launchers of the form.
  * @returns The problems found.
@@ -405,7 +430,9 @@ function hiddenValueProblems (document: Document, drafts: readonly LauncherDraft
         continue
       }
       let shown = true
-      if (key === 'command') {
+      if (key === 'type') {
+        shown = isScalar(value) && TYPES.includes(value.value as LauncherType)
+      } else if (key === 'command') {
         shown = isSeq(value) && value.items.every(isValue)
       } else if (key === 'ports') {
         shown = isMap(value) && value.items.every(pair => Object.hasOwn(PORT_OPTIONS, String(isScalar(pair.key) ? pair.key.value : pair.key)) && isPort(resolved(document, pair.value)))
@@ -452,7 +479,7 @@ function applyDrafts (document: Document, drafts: readonly LauncherDraft[]): voi
       const keys = target.items.map(pair => String(isScalar(pair.key) ? pair.key.value : pair.key))
       const unchanged = Object.keys(value).every(key => keys.includes(key)) && target.items.every((pair, index) => {
         const key = keys[index]!
-        return Object.hasOwn(value, key) ? sameField(document, key, pair.value, value[key]) : isEmptyNode(document, key, pair.value)
+        return sameField(document, key, pair.value, value[key]) || (!Object.hasOwn(value, key) && isEmptyNode(document, key, pair.value))
       })
       if (unchanged) {
         continue
@@ -521,6 +548,11 @@ const CONFIG_TEMPLATE = `# Devtools that Devtool Desktop can start and stop.
 #     name: Acme Devtool
 #     folder: ~/projects/acme
 #     command: [pnpm, dev]
+#   devtool:
+#     type: devtool
+#     version: 1.3.1
+#     configFolder: ~/.config/appsys/devtool
+#     node: 24
 launchers: {}
 `
 

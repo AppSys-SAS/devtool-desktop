@@ -1,4 +1,4 @@
-import { type IpcMainInvokeEvent, Menu, app, clipboard, dialog, ipcMain, shell } from 'electron'
+import { type IpcMainInvokeEvent, Menu, app, clipboard, dialog, ipcMain, powerMonitor, shell } from 'electron'
 import { CHANNELS, type ChromeColors, type DevtoolVersions, type LauncherDraft, type NodeChoices, type Panel, type SaveResult, type TabNavigation, type TabState, type UiState } from '../shared/api'
 import type { AppWindow } from './app-window'
 import { themeColors } from './app-window'
@@ -217,8 +217,13 @@ export class Controller {
     const { window, discovery, launchers, windowState } = this._parts
     discovery.on('change', () => this.sync())
     discovery.on('round', () => {
-      this.retryFailedViews()
+      this.retryViews()
       this.applyBadge()
+    })
+    powerMonitor.on('resume', () => {
+      for (const { view } of this._views.values()) {
+        view.recheckPublicSoon()
+      }
     })
     launchers.on('change', () => this.sync())
     launchers.on('started', slug => {
@@ -540,15 +545,17 @@ export class Controller {
   }
 
   /**
-   * Loads again the pages that failed of the devtools that answer, each once its wait is over, while the window is open.
+   * Loads again the pages that failed of the devtools that answer, and checks the public address of those shown from
+   * the address on this machine, each once its wait is over, while the window is open.
    */
-  private retryFailedViews (): void {
+  private retryViews (): void {
     if (this._parts.window.window.isDestroyed()) {
       return
     }
     for (const [key, { view }] of this._views) {
       if (this._parts.discovery.get(key)?.reachable) {
         view.retry()
+        view.recheckPublic()
       }
     }
   }

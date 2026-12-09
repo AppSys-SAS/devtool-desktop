@@ -16,6 +16,7 @@ const { values } = parseArgs({
     'ui-url': { type: 'string' },
     'local-url': { type: 'string' },
     'ui-port': { type: 'string' },
+    'ui-later': { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
     'theme-color': { type: 'string' },
@@ -123,10 +124,13 @@ function stop () {
 }
 
 /**
- * Listens, on the interface port too when there is one, then lists the instance file.
+ * Listens, on the interface port too when there is one, then lists the instance file; the interface port listens only
+ * after `--ui-later` milliseconds when given.
  */
 async function listen () {
-  if (ui) {
+  if (ui && values['ui-later']) {
+    setTimeout(() => ui.listen(Number(values['ui-port']), '127.0.0.1'), Number(values['ui-later']))
+  } else if (ui) {
     await new Promise(resolve => {
       ui.listen(Number(values['ui-port']), '127.0.0.1', resolve)
     })

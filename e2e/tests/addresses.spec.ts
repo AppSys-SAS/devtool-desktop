@@ -9,13 +9,15 @@ const BROKEN_SERVER_PORT = 17445
 const BROKEN_UI_PORT = 17446
 const CLOSED_PORT = 17447
 const REDIRECT_SERVER_PORT = 17448
+const LATE_SERVER_PORT = 17449
+const LATE_UI_PORT = 17450
 
 let sandbox: Sandbox
 let app: ElectronApplication | null = null
 const fakes: FakeDevtool[] = []
 
 test.beforeEach(async () => {
-  await assertPortsFree([PUBLIC_SERVER_PORT, PUBLIC_UI_PORT, FALLBACK_SERVER_PORT, FALLBACK_UI_PORT, BROKEN_SERVER_PORT, BROKEN_UI_PORT, CLOSED_PORT, REDIRECT_SERVER_PORT])
+  await assertPortsFree([PUBLIC_SERVER_PORT, PUBLIC_UI_PORT, FALLBACK_SERVER_PORT, FALLBACK_UI_PORT, BROKEN_SERVER_PORT, BROKEN_UI_PORT, CLOSED_PORT, REDIRECT_SERVER_PORT, LATE_SERVER_PORT, LATE_UI_PORT])
   sandbox = createSandbox()
 })
 
@@ -78,4 +80,25 @@ test('opens the public https address of a devtool, else its address on this mach
   await tabs.filter({ hasText: 'Public Devtool' }).click()
   await waitFor(() => isViewShown(electronApp, PUBLIC_SERVER_PORT), 20_000, 'new address answered by the server opened')
   expect(await isViewShown(electronApp, publicUrl)).toBe(false)
+})
+
+test('goes back to the public address on its own once it answers, its warning gone', async () => {
+  const trusted = createCertificate(sandbox.root, 'adt.e2e.test')
+  const electronApp = await launchApp(sandbox, ['--host-resolver-rules=MAP *.e2e.test 127.0.0.1'])
+  app = electronApp
+  await electronApp.evaluate(({ session }, fingerprint) => {
+    session.fromPartition('persist:devtools').setCertificateVerifyProc((request, callback) => callback(request.certificate.fingerprint === fingerprint ? 0 : -3))
+  }, trusted.fingerprint)
+  const page = await appPage(electronApp)
+
+  const publicUrl = `https://adt.e2e.test:${LATE_UI_PORT}`
+  fakes.push(await startFakeDevtool(sandbox, LATE_SERVER_PORT, 'late', 'Late Devtool', { url: publicUrl, tls: { port: LATE_UI_PORT, certificate: trusted, laterMs: 12_000 } }))
+  const tab = page.getByRole('tab').filter({ hasText: 'Late Devtool' })
+  await tab.click({ timeout: 15_000 })
+  await waitFor(() => isViewShown(electronApp, LATE_SERVER_PORT), 15_000, 'address on this machine shown while the public one does not answer')
+  await expect(tab.getByRole('img', { name: 'Shown from this machine' })).toBeVisible()
+
+  await waitFor(() => isViewShown(electronApp, publicUrl), 40_000, 'public address shown once it answers')
+  await expect(tab.getByRole('img', { name: 'Shown from this machine' })).toHaveCount(0)
+  await expect(devtoolPage(electronApp, publicUrl)!.locator('#name')).toHaveText('Late Devtool')
 })

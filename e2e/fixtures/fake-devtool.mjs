@@ -17,6 +17,7 @@ const { values } = parseArgs({
     'local-url': { type: 'string' },
     'ui-port': { type: 'string' },
     'ui-later': { type: 'string' },
+    'ui-page-status': { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
     'theme-color': { type: 'string' },
@@ -111,8 +112,22 @@ function handle (request, response) {
   }
 }
 
+/**
+ * Answers a request to the interface: as the server does, its pages with the status of `--ui-page-status` when given.
+ * @param {http.IncomingMessage} request The request.
+ * @param {http.ServerResponse} response The response.
+ */
+function handleInterface (request, response) {
+  if (values['ui-page-status'] && request.url !== '/devtool.json') {
+    response.writeHead(Number(values['ui-page-status']), { 'content-type': 'text/html' })
+    response.end('<!doctype html><title>Gateway</title><p>gateway error</p>')
+    return
+  }
+  handle(request, response)
+}
+
 const server = http.createServer(handle)
-const ui = values['tls-cert'] ? https.createServer({ cert: readFileSync(String(values['tls-cert'])), key: readFileSync(String(values['tls-key'])) }, handle) : null
+const ui = values['tls-cert'] ? https.createServer({ cert: readFileSync(String(values['tls-cert'])), key: readFileSync(String(values['tls-key'])) }, handleInterface) : null
 
 /**
  * Removes the instance file and exits.

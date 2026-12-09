@@ -55,6 +55,9 @@ const RECHECK_FIRST_MS = 5000
 /** Longest wait between two checks of the public address of a page shown from the address on this machine. */
 const RECHECK_MAX_MS = 30 * 60_000
 
+/** Longest load of a public address opened again by a check, after which the page goes back to this machine. */
+const RECOVERY_TIMEOUT_MS = 30_000
+
 /** The addresses of a devtool. */
 export interface InterfaceAddresses {
   /** The address opened first: the public address of the devtool's host, or the same as `local`. */
@@ -167,9 +170,12 @@ export class DevtoolView {
         this._leaving = event.url
       }
     })
-    contents.on('did-navigate', () => {
+    contents.on('did-navigate', (_event, url, httpResponseCode) => {
       this._committed = this._attempt
       this.setWaiting(0)
+      if (this._fromRecheck && this._target === 'ui' && httpResponseCode >= 400) {
+        this.fail(this._attempt, url, 0, `HTTP_${httpResponseCode}`, `${url} answered HTTP ${httpResponseCode}.`)
+      }
     })
     contents.on('ipc-message', (event, channel, value) => {
       if (channel === BADGE_CHANNEL) {
@@ -361,12 +367,22 @@ export class DevtoolView {
   }
 
   /**
-   * Opens the public address of the interface.
+   * Opens the public address of the interface; one opened on a check that just ran counts as failed when it has not
+   * loaded in time.
    * @param confirmed Whether a check that just ran found it serving the devtool, so that it is opened without another.
    */
   private start (confirmed = false): void {
     this._fallback = null
     this.open('ui', confirmed)
+    if (confirmed) {
+      const attempt = this._attempt
+      const url = this._addresses.ui
+      setTimeout(() => {
+        if (attempt === this._attempt && this._state === 'loading' && !this.view.webContents.isDestroyed()) {
+          this.fail(attempt, url, 0, 'ERR_TIMED_OUT', `${url} did not load within ${RECOVERY_TIMEOUT_MS / 1000} seconds.`)
+        }
+      }, RECOVERY_TIMEOUT_MS)
+    }
   }
 
   /**
@@ -406,13 +422,13 @@ export class DevtoolView {
    * Requests the identity path of an origin through the session of the devtool pages, so that it trusts the
    * certificates its pages trust, following no redirect.
    * @param origin The origin.
-   * @returns Its answer, null when none came in time.
+   * @returns Its answer, null when none came in time or the identity it answered is larger than an identity can be.
    */
   private async requestIdentity (origin: string): Promise<IdentityAnswer | null> {
     try {
       const response = await this._session.fetch(new URL(IDENTITY_PATH, origin).href, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
-      const body = response.status === 200 ? await readLimitedText(response, MAX_IDENTITY_BYTES) ?? '' : ''
-      return { status: response.status, body }
+      const body = response.status === 200 ? await readLimitedText(response, MAX_IDENTITY_BYTES) : ''
+      return body === null ? null : { status: response.status, body }
     } catch {
       return null
     }

@@ -84,8 +84,11 @@ export interface FakeInterface {
   url: string
   /** The address on this machine it answers, its server by default. */
   localUrl?: string
-  /** The port of its https interface, on `127.0.0.1`, with its certificate, listening after `laterMs`; none by default. */
-  tls?: { port: number, certificate: Certificate, laterMs?: number }
+  /**
+   * The port of its https interface, on `127.0.0.1`, with its certificate, listening after `laterMs`, its pages
+   * answering `pageStatus` when given; none by default.
+   */
+  tls?: { port: number, certificate: Certificate, laterMs?: number, pageStatus?: number }
 }
 
 /** The theme colors the page of a fake devtool declares. */
@@ -134,6 +137,7 @@ export async function startFakeDevtool (sandbox: Sandbox, port: number, name: st
     ...(ui?.localUrl ? ['--local-url', ui.localUrl] : []),
     ...(ui?.tls ? ['--ui-port', String(ui.tls.port), '--tls-cert', ui.tls.certificate.cert, '--tls-key', ui.tls.certificate.key] : []),
     ...(ui?.tls?.laterMs ? ['--ui-later', String(ui.tls.laterMs)] : []),
+    ...(ui?.tls?.pageStatus ? ['--ui-page-status', String(ui.tls.pageStatus)] : []),
     ...(theme ? ['--theme-color', theme.color] : []),
     ...(theme?.next ? ['--next-theme-color', theme.next] : [])
   ]

@@ -102,3 +102,23 @@ test('goes back to the public address on its own once it answers, its warning go
   await expect(tab.getByRole('img', { name: 'Shown from this machine' })).toHaveCount(0)
   await expect(devtoolPage(electronApp, publicUrl)!.locator('#name')).toHaveText('Late Devtool')
 })
+
+test('stays on the address on this machine when the public address answers its identity but an error page', async () => {
+  const trusted = createCertificate(sandbox.root, 'adt.e2e.test')
+  const electronApp = await launchApp(sandbox, ['--host-resolver-rules=MAP *.e2e.test 127.0.0.1'])
+  app = electronApp
+  await electronApp.evaluate(({ session }, fingerprint) => {
+    session.fromPartition('persist:devtools').setCertificateVerifyProc((request, callback) => callback(request.certificate.fingerprint === fingerprint ? 0 : -3))
+  }, trusted.fingerprint)
+  const page = await appPage(electronApp)
+
+  const publicUrl = `https://adt.e2e.test:${LATE_UI_PORT}`
+  fakes.push(await startFakeDevtool(sandbox, LATE_SERVER_PORT, 'late', 'Late Devtool', { url: publicUrl, tls: { port: LATE_UI_PORT, certificate: trusted, laterMs: 8000, pageStatus: 503 } }))
+  const tab = page.getByRole('tab').filter({ hasText: 'Late Devtool' })
+  await tab.click({ timeout: 15_000 })
+  await waitFor(() => isViewShown(electronApp, LATE_SERVER_PORT), 15_000, 'address on this machine shown while the public one does not answer')
+  await waitFor(async () => (await tab.getAttribute('title') ?? '').includes(`${publicUrl}/ answered HTTP 503.`), 40_000, 'public address opened again by a check, then left for its error page')
+  await waitFor(() => isViewShown(electronApp, LATE_SERVER_PORT), 15_000, 'address on this machine shown again')
+  await expect(tab.getByRole('img', { name: 'Shown from this machine' })).toBeVisible()
+  expect(await isViewShown(electronApp, publicUrl)).toBe(false)
+})

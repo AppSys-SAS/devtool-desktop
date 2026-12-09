@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WslHostSource, readGroups } from '../../src/main/hosts'
+import { listInstalls } from '../../src/main/launchers/installs'
 import { WslRuntime } from '../../src/main/launchers/runtime'
 import { wslShellArgs } from '../../src/main/launchers/scripts'
 import { WslClient } from '../../src/main/wsl'
-import { POSIX, type TempFolders, alive, launcher, tempFolders, waitUntil, writeFakeDevtool, writeProgram } from './helpers'
+import { POSIX, type TempFolders, alive, devtoolLauncher, launcher, tempFolders, waitUntil, writeFakeDevtool, writeFakeDevtoolScript, writeNode, writeNpm, writeProgram } from './helpers'
 
 let folders: TempFolders
 let wslLog: string
@@ -148,6 +149,21 @@ describe.runIf(POSIX)('WslRuntime', () => {
     expect(readFileSync(fakeLog, 'utf8')).toContain('INT\n')
     await waitUntil(() => !alive(-Number(group)), 2000)
     expect(pidFile()).toBeNull()
+  })
+
+  it('installs the devtool where the settings list it, whatever the login profile sets', async () => {
+    const devtoolJs = writeFakeDevtoolScript(path.join(folders.root, 'devtool.js'))
+    writeNode(path.join(folders.bin, 'node'), 'login')
+    writeNpm(path.join(folders.bin, 'npm'))
+    writeFileSync(path.join(folders.home, '.profile'), `PATH='${folders.bin}':"$PATH"\nXDG_DATA_HOME="$HOME/elsewhere"\nexport PATH XDG_DATA_HOME\n`)
+    client = new WslClient(path.join(folders.bin, 'wsl.exe'), { ...env, FAKE_DEVTOOL_JS: devtoolJs })
+    runtime = new WslRuntime('ubuntu', client, { graceMs: 1500, pollMs: 100 })
+    await runtime.start(devtoolLauncher({ env: { FAKE_LOG: fakeLog, XDG_DATA_HOME: '/elsewhere' } }))
+    await waitUntil(() => pidFile() !== null && existsSync(fakeLog) && readFileSync(fakeLog, 'utf8').includes('"devtool"'))
+    groups.push(Number(pidFile()?.[0]))
+    expect(readFileSync(fakeLog, 'utf8')).toContain(`"script":"${folders.home}/.local/share/appsys/devtool-desktop/devtools/1.3.1/node_modules/.bin/devtool"`)
+    expect(await listInstalls(runtime, 'devtool')).toEqual(['1.3.1'])
+    expect(await runtime.stop('demo')).toBe('stopped')
   })
 
   it('stops a launcher whose login profile never ends', async () => {

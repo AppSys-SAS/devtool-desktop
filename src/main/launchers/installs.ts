@@ -67,14 +67,18 @@ export async function listInstalls (runtime: LauncherRuntime, kind: InstallKind)
  * @param output The output.
  * @param code The exit code of the script.
  * @returns The outcome.
- * @throws When the processes could not be listed, or the removal failed.
+ * @throws When the processes could not be listed, the removal failed, or it left files behind.
  */
 export function parseRemoveOutcome (output: string, code: number | null): RemoveOutcome {
   const outcome = output.trim().split('\n').pop()
   if (code === 0 && (outcome === 'removed' || outcome === 'missing' || outcome === 'in-use')) {
     return outcome
   }
-  throw new Error(outcome === 'unknown' ? 'the running processes could not be listed, so the version was kept' : 'the version could not be removed')
+  const reasons = new Map([
+    ['unknown', 'the running processes could not be listed, so the version was kept'],
+    ['partly-removed', 'the version is no longer installed, but some of its files could not be deleted: a later install deletes them']
+  ])
+  throw new Error(reasons.get(outcome ?? '') ?? 'the version could not be removed')
 }
 
 /**

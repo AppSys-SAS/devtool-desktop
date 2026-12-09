@@ -18,7 +18,7 @@ const emit = defineEmits<{
   logs: [slug: string]
 }>()
 
-const { config, entries, dirty, saving, fileProblems, load, add, remove, save, problemsOf, showProblem } = useLauncherSettings()
+const { config, entries, dirty, saving, reads, fileProblems, load, add, remove, save, problemsOf, showProblem } = useLauncherSettings()
 
 /**
  * Gives the state of a saved launcher.
@@ -169,7 +169,7 @@ onMounted(load)
           </button>
         </div>
 
-        <InstallsSection />
+        <InstallsSection :refresh="reads" />
       </div>
     </div>
   </section>

@@ -361,7 +361,7 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
    * @returns The versions, newest first.
    * @throws When the launcher cannot run there, or the versions could not be read.
    */
-  installedVersions (wsl: string, kind: InstallKind): Promise<string[]> {
+  async installedVersions (wsl: string, kind: InstallKind): Promise<string[]> {
     return listInstalls(this.hostRuntime(this.distroOf(wsl)), kind)
   }
 
@@ -371,7 +371,7 @@ export class LauncherService extends EventEmitter<{ change: [], started: [slug: 
    * @returns The node programs.
    * @throws When the launcher cannot run there, or the programs could not be listed.
    */
-  nodePrograms (wsl: string): Promise<NodePrograms> {
+  async nodePrograms (wsl: string): Promise<NodePrograms> {
     return listNodePrograms(this.hostRuntime(this.distroOf(wsl)))
   }
 

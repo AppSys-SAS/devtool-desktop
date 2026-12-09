@@ -8,7 +8,7 @@ import { type RunResult, hostEnvironment, runProcess } from '../process'
 import type { WslClient } from '../wsl'
 import type { LauncherConfig } from './config'
 import { type LogFollower, type LogListener, followFile, followProcess } from './logs'
-import { LAUNCH_VARIABLE, PID_FILE_VARIABLE, launchScript, sessionScript, statusScript, stopScript, wslLogsScript, wslStartScript } from './scripts'
+import { DATA_VARIABLE, LAUNCH_VARIABLE, PID_FILE_VARIABLE, launchScript, sessionScript, statusScript, stopScript, wslLogsScript, wslStartScript } from './scripts'
 
 /** Wait after SIGINT before a launcher's process group gets SIGKILL. */
 export const STOP_GRACE_MS = 10_000
@@ -297,8 +297,9 @@ export class LocalRuntime implements LauncherRuntime {
     try {
       const env = {
         ...commandEnvironment(this._env),
-        [LAUNCH_VARIABLE]: launchScript(launcher, this.dataFolder, nodeRelease),
-        [PID_FILE_VARIABLE]: path.join(this._stateFolder, `${launcher.slug}.pid`)
+        [LAUNCH_VARIABLE]: launchScript(launcher, nodeRelease),
+        [PID_FILE_VARIABLE]: path.join(this._stateFolder, `${launcher.slug}.pid`),
+        [DATA_VARIABLE]: this.dataFolder
       }
       await new Promise<void>((resolve, reject) => {
         const child = spawn('/bin/sh', ['-c', sessionScript(), 'sh', loginShell(this._env, accountShell())], {
@@ -468,7 +469,8 @@ export class WslRuntime implements LauncherRuntime {
   }
 
   /**
-   * Runs a POSIX shell script in the distribution while it runs, so that reading it never starts it.
+   * Runs a POSIX shell script in the distribution, after checking that it runs, so that reading a distribution seen
+   * stopped does not start it; one stopping right after the check is started again.
    * @param script The script.
    * @param timeoutMs Longest run.
    * @returns Its exit code and output.

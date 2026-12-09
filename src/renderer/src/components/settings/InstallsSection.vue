@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { Trash2 } from '@lucide/vue'
-import { computed, onMounted, shallowRef } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import type { HostInstalls, Install } from '../../../../shared/api'
+
+const props = defineProps<{
+  /** Changes each time the configuration is read, the launchers using each version then being read again. */
+  refresh: number
+}>()
 
 const hosts = shallowRef<HostInstalls[]>([])
 const removing = shallowRef<string | null>(null)
@@ -29,15 +34,23 @@ function labelOf (install: Install): string {
   return install.kind === 'devtool' ? `Devtool ${install.version}` : `Node.js ${install.version}`
 }
 
+let reads = 0
+
 /**
- * Reads the versions installed again.
+ * Reads the versions installed again, the answer of a read overtaken by a later one being dropped.
  * @returns Resolves once read, a failure being shown.
  */
 async function load (): Promise<void> {
+  const read = ++reads
   try {
-    hosts.value = await window.desktop.installs()
+    const answer = await window.desktop.installs()
+    if (read === reads) {
+      hosts.value = answer
+    }
   } catch (error) {
-    failure.value = error instanceof Error ? error.message : String(error)
+    if (read === reads) {
+      failure.value = error instanceof Error ? error.message : String(error)
+    }
   }
 }
 
@@ -60,7 +73,7 @@ async function remove (host: HostInstalls, install: Install): Promise<void> {
   }
 }
 
-onMounted(load)
+watch(() => props.refresh, load, { immediate: true })
 </script>
 
 <template>

@@ -14,6 +14,20 @@ const TRIMMED_KEYS = new Set(['name', 'folder', 'version', 'configFolder', 'node
 /** Types of launcher, the first being the one of a launcher without type. */
 const TYPES: readonly LauncherType[] = ['command', 'devtool']
 
+/** Keys of the form that only one type of launcher has. */
+const TYPE_KEYS: Record<LauncherType, readonly string[]> = { command: ['folder', 'command'], devtool: ['version', 'configFolder', 'node'] }
+
+/**
+ * Tells whether a key is one the form writes for a type of launcher, so that a key of the other type is removed even
+ * when it holds nothing.
+ * @param type The type of the launcher.
+ * @param key The key.
+ * @returns True for a key of the form that the other type does not own.
+ */
+function isFormKey (type: LauncherType, key: string): boolean {
+  return (FORM_KEYS as readonly string[]).includes(key) && !TYPES.some(other => other !== type && TYPE_KEYS[other].includes(key))
+}
+
 /**
  * Tells whether a value is a plain object.
  * @param value The value.
@@ -479,7 +493,7 @@ function applyDrafts (document: Document, drafts: readonly LauncherDraft[]): voi
       const keys = target.items.map(pair => String(isScalar(pair.key) ? pair.key.value : pair.key))
       const unchanged = Object.keys(value).every(key => keys.includes(key)) && target.items.every((pair, index) => {
         const key = keys[index]!
-        return sameField(document, key, pair.value, value[key]) || (!Object.hasOwn(value, key) && isEmptyNode(document, key, pair.value))
+        return isFormKey(draft.type, key) && (sameField(document, key, pair.value, value[key]) || (!Object.hasOwn(value, key) && isEmptyNode(document, key, pair.value)))
       })
       if (unchanged) {
         continue
@@ -493,13 +507,13 @@ function applyDrafts (document: Document, drafts: readonly LauncherDraft[]): voi
     const written: string[] = []
     for (const item of [...launcher.items]) {
       const key = String((item.key as { value?: unknown } | null)?.value ?? item.key)
-      if ((FORM_KEYS as readonly string[]).includes(key)) {
+      if (isFormKey(draft.type, key)) {
         written.push(key)
       } else {
         document.deleteIn([...keyPath, key])
       }
     }
-    for (const key of [...written, ...FORM_KEYS.filter(formKey => !written.includes(formKey))]) {
+    for (const key of [...written, ...FORM_KEYS.filter(formKey => !written.includes(formKey) && isFormKey(draft.type, formKey))]) {
       if (key === 'ports' || key === 'env') {
         setMap(document, [...keyPath, key], value[key] as Record<string, unknown> | undefined)
         continue

@@ -208,7 +208,7 @@ launchers:
 | `configFolder` | devtool | The configuration folder of the devtool, absolute or starting with `~`, passed as `--config-folder`. |
 | `node` | no | Devtool only: a major version of Node.js, 24 or later, that the application installs; or the path of a node program; left out, the `node` of your login shell. |
 | `ports` | no | `server`, `loadBalancer`, `dns`: appended to the command as `--server-port`, `--load-balancer-port`, `--dns-port`. Left out, the devtool uses those of its configuration, else 6730, 6731 and 53. |
-| `env` | no | Variables set for the command. |
+| `env` | no | Variables set for the command; for a devtool launcher, set for the devtool server only, not for the installs before it. |
 | `wsl` | no | Windows only: the WSL distribution that runs the command. |
 
 The key of a launcher (`adt`, `acme`) names its files: letters, digits, `-` and `_`, two keys never differing only by

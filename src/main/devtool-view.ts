@@ -3,7 +3,7 @@ import { type Session, type WebFrameMain, WebContentsView } from 'electron'
 import type { TabNavigation } from '../shared/api'
 import { BADGE_CHANNEL } from '../shared/devtool-page'
 import { parseThemeColor } from './chrome-colors'
-import { checkAddress, IDENTITY_PATH, type IdentityAnswer, PROBE_TIMEOUT_MS } from './identity'
+import { type AddressCheck, checkAddress, IDENTITY_PATH, type IdentityAnswer, MAX_IDENTITY_BYTES, PROBE_TIMEOUT_MS, readLimitedText } from './identity'
 import { originOf, waitingCountOf } from './policy'
 import { guardDevtoolContents } from './security'
 
@@ -54,9 +54,6 @@ const RECHECK_FIRST_MS = 5000
 
 /** Longest wait between two checks of the public address of a page shown from the address on this machine. */
 const RECHECK_MAX_MS = 30 * 60_000
-
-/** Largest identity body read from an address of the interface. */
-const MAX_IDENTITY_CHARACTERS = 64 * 1024
 
 /** The addresses of a devtool. */
 export interface InterfaceAddresses {
@@ -336,7 +333,7 @@ export class DevtoolView {
       }
       if (check === 'same') {
         this._fromRecheck = true
-        this.start()
+        this.start(true)
         return
       }
       this._recheckDelay = Math.min(RECHECK_MAX_MS, this._recheckDelay * 2)
@@ -365,10 +362,11 @@ export class DevtoolView {
 
   /**
    * Opens the public address of the interface.
+   * @param confirmed Whether a check that just ran found it serving the devtool, so that it is opened without another.
    */
-  private start (): void {
+  private start (confirmed = false): void {
     this._fallback = null
-    this.open('ui')
+    this.open('ui', confirmed)
   }
 
   /**
@@ -376,8 +374,9 @@ export class DevtoolView {
    * one failing at once; the page loading meanwhile is stopped, so that none of its events count for this attempt. Once
    * the page has loaded, its history starts over from it.
    * @param target Which address.
+   * @param confirmed Whether a check that just ran found the address serving the devtool, so that it is not checked again.
    */
-  private open (target: 'ui' | 'local'): void {
+  private open (target: 'ui' | 'local', confirmed = false): void {
     const attempt = ++this._attempt
     const url = this._addresses[target]
     this._target = target
@@ -385,7 +384,8 @@ export class DevtoolView {
     this.setWaiting(0)
     this.setState('loading')
     this.view.webContents.stop()
-    void checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, url).then(check => {
+    const checked: Promise<AddressCheck> = confirmed ? Promise.resolve('same') : checkAddress(async origin => this.requestIdentity(origin), this._addresses.server, url)
+    void checked.then(check => {
       if (attempt !== this._attempt || this.view.webContents.isDestroyed()) {
         return
       }
@@ -411,7 +411,7 @@ export class DevtoolView {
   private async requestIdentity (origin: string): Promise<IdentityAnswer | null> {
     try {
       const response = await this._session.fetch(new URL(IDENTITY_PATH, origin).href, { redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
-      const body = response.status === 200 ? (await response.text()).slice(0, MAX_IDENTITY_CHARACTERS) : ''
+      const body = response.status === 200 ? await readLimitedText(response, MAX_IDENTITY_BYTES) ?? '' : ''
       return { status: response.status, body }
     } catch {
       return null
@@ -420,8 +420,9 @@ export class DevtoolView {
 
   /**
    * Handles a main frame that failed to load: the address on this machine is opened when the public address failed
-   * before showing a page, else the page is failed, the error page it shows never counting as loaded, and opened again
-   * later. A failure of an earlier attempt, or reported twice, is ignored.
+   * before showing a page, or at any time when it was opened again by a check while the page was shown from this
+   * machine; else the page is failed, the error page it shows never counting as loaded, and opened again later. A
+   * failure of an earlier attempt, or reported twice, is ignored.
    * @param attempt The attempt that failed.
    * @param url The address that failed.
    * @param code The network error code.
@@ -437,7 +438,7 @@ export class DevtoolView {
     this._committed = 0
     this.setWaiting(0)
     const message = explanation ?? (this._leaving ? `${url} redirects to ${originOf(this._leaving) ?? this._leaving}, outside the devtool.` : loadErrorMessage(url, code, description))
-    if (this._target === 'ui' && !shown && this._addresses.local !== this._addresses.ui) {
+    if (this._target === 'ui' && (!shown || this._fromRecheck) && this._addresses.local !== this._addresses.ui) {
       this._fallback = message
       if (this._fromRecheck) {
         this._recheckDelay = Math.min(RECHECK_MAX_MS, this._recheckDelay * 2)

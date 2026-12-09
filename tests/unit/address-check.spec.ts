@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkAddress, type IdentityAnswer } from '../../src/main/identity'
+import { checkAddress, type IdentityAnswer, readLimitedText } from '../../src/main/identity'
 
 const SERVER = 'http://127.0.0.1:6730'
 const ADDRESS = 'https://devtool.example.dev/'
@@ -72,5 +72,27 @@ describe('checkAddress', () => {
     const { request, asked } = answering({ status: 200, body: JSON.stringify(IDENTITY) })
     await checkAddress(request, `${SERVER}/some/path`, 'https://devtool.example.dev/app/')
     expect(asked.sort()).toEqual(['http://127.0.0.1:6730', 'https://devtool.example.dev'])
+  })
+})
+
+describe('readLimitedText', () => {
+  it('reads a body up to the limit, and stops reading a larger one', async () => {
+    expect(await readLimitedText(new Response('{"pid":1}'), 64)).toBe('{"pid":1}')
+    expect(await readLimitedText(new Response(null), 64)).toBe('')
+
+    let pulled = 0
+    let cancelled = false
+    const endless = new ReadableStream<Uint8Array>({
+      pull: controller => {
+        pulled++
+        controller.enqueue(new Uint8Array(1024))
+      },
+      cancel: () => {
+        cancelled = true
+      }
+    })
+    expect(await readLimitedText(new Response(endless), 4096)).toBeNull()
+    expect(cancelled).toBe(true)
+    expect(pulled).toBeLessThanOrEqual(6)
   })
 })

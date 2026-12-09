@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.4.0](https://github.com/AppSys-SAS/devtool-desktop/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* show a found update in the tab strip, and check for updates on demand ([cfa8ebb](https://github.com/AppSys-SAS/devtool-desktop/commit/cfa8ebbef3f6632e5f906538989610695586c4da))
+* start a devtool from the window, its version and Node.js installed by the application ([281fc04](https://github.com/AppSys-SAS/devtool-desktop/commit/281fc04a9491e074dc4c69343b9104cfe51e6a03))
+
+
+### Bug Fixes
+
+* bound Node.js downloads, keep the launcher environment for the devtool server, and resolve the data folder once ([7c237de](https://github.com/AppSys-SAS/devtool-desktop/commit/7c237de921bf941ef5cb17be32284ded1edabfc1))
+* download Node.js only with a tool that bounds the whole transfer ([3bc944c](https://github.com/AppSys-SAS/devtool-desktop/commit/3bc944cbbd77a2cca3aa01593d1658acf037bdfe))
+* give each download of Node.js a total deadline of ten minutes ([1258e1e](https://github.com/AppSys-SAS/devtool-desktop/commit/1258e1ec63e4005a546fe55d4561614b6553e55f))
+* go back to the public address of a devtool once it answers again, instead of keeping its warning until a reload ([#9](https://github.com/AppSys-SAS/devtool-desktop/issues/9)) ([a590170](https://github.com/AppSys-SAS/devtool-desktop/commit/a5901704e96847572eecbfbf0879ffa10c4048b2))
+* keep a wget download in the process group of the launcher, so that Stop ends it ([bf922c9](https://github.com/AppSys-SAS/devtool-desktop/commit/bf922c95fe0442499b4ca80f685b2858aaee253f))
+* tell a manual check that did not run or whose download failed as failed, and ask for an install once per version ready ([6291672](https://github.com/AppSys-SAS/devtool-desktop/commit/6291672872b1fabf241deb13932b3ae795e593cd))
+* tell which folder to delete when an installed version of the devtool lost its program ([5dade9d](https://github.com/AppSys-SAS/devtool-desktop/commit/5dade9d4c1301dcf45c2987c36d8622ef368ed05))
+
+
+### Miscellaneous Chores
+
+* release 0.4.0 ([83e0450](https://github.com/AppSys-SAS/devtool-desktop/commit/83e0450f7f9de89cd8b7d3affee813f9ee9bec46))
+
 ## [0.3.0](https://github.com/AppSys-SAS/devtool-desktop/compare/v0.2.0...v0.3.0) (2026-12-05)
 
 

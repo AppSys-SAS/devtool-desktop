@@ -45,6 +45,7 @@ describe('pageOf', () => {
     expect(pageOf('http://127.0.0.1:6731/start', 'http://127.0.0.1:6731/start')).toBe('')
     expect(pageOf('http://127.0.0.1:6730/environment', 'http://127.0.0.1:6731')).toBeNull()
     expect(pageOf('about:blank', 'http://127.0.0.1:6731')).toBeNull()
+    expect(pageOf('blob:http://127.0.0.1:6731/3f2a', 'http://127.0.0.1:6731')).toBeNull()
     expect(pageOf('nope', 'nope')).toBeNull()
   })
 })
@@ -60,6 +61,11 @@ describe('pageAddress', () => {
     const page = pageOf('http://127.0.0.1:6731//example.org/x', 'http://127.0.0.1:6731')
     expect(page).toBe('//example.org/x')
     expect(originOf(pageAddress('https://devtool.example.dev', page ?? ''))).toBe('https://devtool.example.dev')
+  })
+
+  it('gives the address itself for a page that would open on another origin', () => {
+    expect(pageAddress('https://devtool.example.dev', 'http://127.0.0.1:6731/3f2a')).toBe('https://devtool.example.dev')
+    expect(pageAddress('https://devtool.example.dev', '@example.org/x')).toBe('https://devtool.example.dev')
   })
 })
 

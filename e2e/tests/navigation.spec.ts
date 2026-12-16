@@ -131,6 +131,10 @@ test('reloads the page shown where it is, from the strip and the menu, the last 
     location.href = '/missing'
   })
   await waitFor(async () => devtool.url().endsWith('/missing') && await devtool.evaluate(() => document.readyState === 'complete').catch(() => false), 10_000, 'missing page shown')
+  await devtool.evaluate(() => {
+    history.replaceState({}, '', '/missing-detail')
+  })
+  await waitFor(() => devtool.url().endsWith('/missing-detail'), 10_000, 'missing page moved within itself')
   await devtool.evaluate(() => Object.assign(window, { beforeReload: true }))
   await reload.click()
   await waitFor(async () => !await devtool.evaluate(() => 'beforeReload' in window).catch(() => true), 10_000, 'page loaded again')

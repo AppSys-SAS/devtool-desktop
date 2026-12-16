@@ -90,6 +90,9 @@ export class DevtoolView {
    */
   private _page = ''
 
+  /** Whether the document shown in the main frame answered without an HTTP error, so that its pages may be kept. */
+  private _documentKept = false
+
   private _attempt = 0
 
   /** The attempt whose main frame last committed a page that is not an error page. */
@@ -182,7 +185,8 @@ export class DevtoolView {
     })
     contents.on('did-navigate', (_event, url, httpResponseCode) => {
       this._committed = this._attempt
-      if (httpResponseCode < 400) {
+      this._documentKept = httpResponseCode < 400
+      if (this._documentKept) {
         this.remember(url)
       }
       this.setWaiting(0)
@@ -197,7 +201,7 @@ export class DevtoolView {
     })
     contents.on('did-frame-navigate', () => this._onHistory())
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame) {
+      if (isMainFrame && this._documentKept) {
         this.remember(url)
       }
       this._onHistory()

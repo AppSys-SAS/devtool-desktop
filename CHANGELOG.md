@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/AppSys-SAS/devtool-desktop/compare/v0.4.0...v0.5.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* keep the page shown when a tab reloads, with a reload button ([#11](https://github.com/AppSys-SAS/devtool-desktop/issues/11)) ([3e5ffae](https://github.com/AppSys-SAS/devtool-desktop/commit/3e5ffaea5bd6d7bfdfd4c211ac2e85cc2f9b298d))
+
+
+### Miscellaneous Chores
+
+* release 0.5.0 ([355b2ab](https://github.com/AppSys-SAS/devtool-desktop/commit/355b2abcfa55102214f7b9605ff4fa2b31a5485b))
+
 ## [0.4.0](https://github.com/AppSys-SAS/devtool-desktop/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 

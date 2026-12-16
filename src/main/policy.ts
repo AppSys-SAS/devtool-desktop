@@ -63,6 +63,35 @@ export function originOf (url: string): string | null {
 }
 
 /**
+ * Tells where a page stands in an interface opened from an address, so that the same page can be opened from another
+ * address of the interface.
+ * @param url The address of the page.
+ * @param address The address the interface was opened from.
+ * @returns The path and query of the page, without its fragment so that opening it always loads a new document; an
+ * empty string when the page is the address itself, null when the page is on another origin.
+ */
+export function pageOf (url: string, address: string): string | null {
+  const origin = originOf(url)
+  if (origin === null || origin !== originOf(address)) {
+    return null
+  }
+  const page = new URL(url)
+  page.hash = ''
+  return page.href === new URL(address).href ? '' : `${page.pathname}${page.search}`
+}
+
+/**
+ * Gives the address of a page on an address of the interface.
+ * @param address The address of the interface.
+ * @param page Where the page stands, as `pageOf` gives it: an empty string for the address itself.
+ * @returns The address of the page on the origin of the address, always on that origin.
+ */
+export function pageAddress (address: string, page: string): string {
+  const origin = originOf(address)
+  return page === '' || origin === null ? address : `${origin}${page}`
+}
+
+/**
  * Tells how a link leaves the application: web and mail links open, links of other applications open once the person
  * agrees, links to files, scripts, the browser itself or handlers known to run code never.
  * @param url The link.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_WAITING, badgeNeedsSetting, externalHandling, isExternalAllowed, isPermissionGranted, originOf, rateLimit, waitingCountOf, waitingGrew } from '../../src/main/policy'
+import { MAX_WAITING, badgeNeedsSetting, externalHandling, isExternalAllowed, isPermissionGranted, originOf, pageAddress, pageOf, rateLimit, waitingCountOf, waitingGrew } from '../../src/main/policy'
 
 describe('externalHandling', () => {
   it('opens web and mail links, asks for links of other applications, refuses the others', () => {
@@ -30,6 +30,36 @@ describe('originOf', () => {
     expect(originOf('http://127.0.0.1:6731/terminals?x=1')).toBe('http://127.0.0.1:6731')
     expect(originOf('about:blank')).toBeNull()
     expect(originOf('nope')).toBeNull()
+  })
+})
+
+describe('pageOf', () => {
+  it('gives the path and query of a page on the origin of the address, without its fragment', () => {
+    expect(pageOf('https://devtool.example.dev/p/acme?tab=logs#end', 'https://devtool.example.dev')).toBe('/p/acme?tab=logs')
+    expect(pageOf('http://127.0.0.1:6731/other', 'http://127.0.0.1:6731/start')).toBe('/other')
+  })
+
+  it('gives an empty string for the address itself, null for a page on another origin or an invalid URL', () => {
+    expect(pageOf('http://127.0.0.1:6731/', 'http://127.0.0.1:6731')).toBe('')
+    expect(pageOf('http://127.0.0.1:6731/#top', 'http://127.0.0.1:6731')).toBe('')
+    expect(pageOf('http://127.0.0.1:6731/start', 'http://127.0.0.1:6731/start')).toBe('')
+    expect(pageOf('http://127.0.0.1:6730/environment', 'http://127.0.0.1:6731')).toBeNull()
+    expect(pageOf('about:blank', 'http://127.0.0.1:6731')).toBeNull()
+    expect(pageOf('nope', 'nope')).toBeNull()
+  })
+})
+
+describe('pageAddress', () => {
+  it('opens the page on the origin of the address, the address itself for an empty page', () => {
+    expect(pageAddress('https://devtool.example.dev', '/p/acme?tab=logs')).toBe('https://devtool.example.dev/p/acme?tab=logs')
+    expect(pageAddress('http://127.0.0.1:6731/start', '/other')).toBe('http://127.0.0.1:6731/other')
+    expect(pageAddress('http://127.0.0.1:6731/start', '')).toBe('http://127.0.0.1:6731/start')
+  })
+
+  it('keeps a page whose path starts with two slashes on the origin of the address', () => {
+    const page = pageOf('http://127.0.0.1:6731//example.org/x', 'http://127.0.0.1:6731')
+    expect(page).toBe('//example.org/x')
+    expect(originOf(pageAddress('https://devtool.example.dev', page ?? ''))).toBe('https://devtool.example.dev')
   })
 })
 

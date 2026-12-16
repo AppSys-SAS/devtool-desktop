@@ -4,7 +4,7 @@ import type { TabNavigation } from '../shared/api'
 import { BADGE_CHANNEL } from '../shared/devtool-page'
 import { parseThemeColor } from './chrome-colors'
 import { type AddressCheck, checkAddress, confirmAddress, IDENTITY_PATH, type IdentityAnswer, MAX_IDENTITY_BYTES, PROBE_TIMEOUT_MS, readLimitedText } from './identity'
-import { originOf, waitingCountOf } from './policy'
+import { originOf, pageAddress, pageOf, waitingCountOf } from './policy'
 import { guardDevtoolContents } from './security'
 
 /** Whether the page of a devtool view is shown. */
@@ -72,7 +72,8 @@ export interface InterfaceAddresses {
  * The page of one devtool, kept alive while its tab exists. It opens the public address of the interface first, and
  * its address on this machine when the main frame fails to load the public one before showing a page; it then checks
  * the public address from time to time, and opens it again once it answers the identity of the devtool. An address
- * that answers another identity than the server of the devtool counts as failed before it is loaded.
+ * that answers another identity than the server of the devtool counts as failed before it is loaded. Every address is
+ * opened at the page the main frame last showed, so that the page stays where it was across reloads.
  */
 export class DevtoolView {
   readonly view: WebContentsView
@@ -82,6 +83,12 @@ export class DevtoolView {
   private _addresses: InterfaceAddresses = { ui: '', local: '', server: '' }
 
   private _target: 'ui' | 'local' = 'ui'
+
+  /**
+   * Where the page last shown in the main frame stands in the interface, an empty string for its address itself; a page
+   * answering an HTTP error is not kept.
+   */
+  private _page = ''
 
   private _attempt = 0
 
@@ -175,6 +182,9 @@ export class DevtoolView {
     })
     contents.on('did-navigate', (_event, url, httpResponseCode) => {
       this._committed = this._attempt
+      if (httpResponseCode < 400) {
+        this.remember(url)
+      }
       this.setWaiting(0)
       if (this._fromRecheck && this._target === 'ui' && httpResponseCode >= 400) {
         this.fail(this._attempt, url, 0, `HTTP_${httpResponseCode}`, `${url} answered HTTP ${httpResponseCode}.`)
@@ -186,7 +196,12 @@ export class DevtoolView {
       }
     })
     contents.on('did-frame-navigate', () => this._onHistory())
-    contents.on('did-navigate-in-page', () => this._onHistory())
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame) {
+        this.remember(url)
+      }
+      this._onHistory()
+    })
     contents.on('did-finish-load', () => {
       if (this._committed === this._attempt) {
         this.setState('loaded')
@@ -291,7 +306,8 @@ export class DevtoolView {
   }
 
   /**
-   * Opens the interface of a devtool: its public address, then its address on this machine if that one fails.
+   * Opens the interface of a devtool at the page last shown: its public address, then its address on this machine if
+   * that one fails.
    * @param addresses The addresses of the devtool.
    */
   load (addresses: InterfaceAddresses): void {
@@ -307,7 +323,7 @@ export class DevtoolView {
   }
 
   /**
-   * Opens the interface again, from its public address.
+   * Opens the interface again, from its public address, at the page last shown.
    */
   reload (): void {
     this.load(this._addresses)
@@ -392,16 +408,28 @@ export class DevtoolView {
   }
 
   /**
-   * Opens one of the addresses of the interface once it is checked to serve the devtool, an address serving another
-   * one failing at once; the page loading meanwhile is stopped, so that none of its events count for this attempt. Once
-   * the page has loaded, its history starts over from it.
+   * Keeps where a page shown in the main frame stands in the interface, a page on another origin than the address shown
+   * being left out.
+   * @param url The address of the page.
+   */
+  private remember (url: string): void {
+    const page = pageOf(url, this._addresses[this._target])
+    if (page !== null) {
+      this._page = page
+    }
+  }
+
+  /**
+   * Opens one of the addresses of the interface at the page last shown once it is checked to serve the devtool, an
+   * address serving another one failing at once; the page loading meanwhile is stopped, so that none of its events
+   * count for this attempt. Once the page has loaded, its history starts over from it.
    * @param target Which address.
    * @param confirmed Whether a check that just ran found the address serving the devtool, so that it is not checked again.
    * @returns The attempt opening it.
    */
   private open (target: 'ui' | 'local', confirmed = false): number {
     const attempt = ++this._attempt
-    const url = this._addresses[target]
+    const url = pageAddress(this._addresses[target], this._page)
     this._target = target
     this._leaving = null
     this.setWaiting(0)

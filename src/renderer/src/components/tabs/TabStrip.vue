@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, Plus, Settings } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, Plus, RotateCw, Settings } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import type { ChromeColors, TabNavigation, TabState, TitleBarLayout, UpdateState } from '../../../../shared/api'
 import TabItem from './TabItem.vue'
@@ -22,6 +22,7 @@ const emit = defineEmits<{
   settings: []
   launch: []
   navigate: [step: -1 | 1]
+  reload: [key: string]
   update: [offered: 'ready' | 'manual']
 }>()
 
@@ -92,6 +93,16 @@ watch([() => props.selected, () => props.tabs.length], revealSelected, { flush: 
     class="drag flex shrink-0 items-center gap-1 border-b border-border bg-strip text-foreground transition-colors"
     :style="[padding, colors]"
   >
+    <button
+      type="button"
+      class="no-drag button button-ghost button-icon size-7 text-muted-foreground"
+      title="Reload"
+      aria-label="Reload"
+      :disabled="!selected"
+      @click="selected && emit('reload', selected)"
+    >
+      <RotateCw class="size-4" />
+    </button>
     <button
       type="button"
       class="no-drag button button-ghost button-icon size-7 text-muted-foreground"

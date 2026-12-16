@@ -97,6 +97,9 @@ function handle (request, response) {
   } else if (url === '/empty') {
     response.writeHead(204)
     response.end()
+  } else if (url === '/missing') {
+    response.writeHead(404, { 'content-type': 'text/html' })
+    response.end('<!doctype html><p>missing</p>')
   } else if (url === '/client-redirect') {
     response.writeHead(200, { 'content-type': 'text/html' })
     response.end('<!doctype html><script>location.replace("/")</script>')

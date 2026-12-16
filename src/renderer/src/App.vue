@@ -54,6 +54,7 @@ async function startLaunched (slug: string): Promise<void> {
       @select="key => desktop.selectTab(key)"
       @update="offered => desktop.applyUpdate(offered)"
       @navigate="step => desktop.navigate(step)"
+      @reload="key => desktop.reloadTab(key)"
       @menu="(key, x, y) => desktop.showTabMenu(key, x, y)"
       @settings="toggleSettings"
       @launch="desktop.openPanel({ kind: 'launch' })"

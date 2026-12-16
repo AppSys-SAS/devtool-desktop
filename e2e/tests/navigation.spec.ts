@@ -97,6 +97,50 @@ test('goes back and forward in the page shown, from the strip, the menu and the 
   await expect(forward).toBeEnabled()
 })
 
+test('reloads the page shown where it is, from the strip and the menu, the last page that did not answer an error', async () => {
+  fakes.push(await startFakeDevtool(sandbox, PORT, 'reload', 'Reload Devtool'))
+  const electronApp = await launchApp(sandbox)
+  app = electronApp
+  const page = await appPage(electronApp)
+  const reload = tabStrip(page).getByRole('button', { name: 'Reload', exact: true })
+  const shown = `http://127.0.0.1:${PORT}/other?tab=logs`
+
+  await waitFor(() => isViewShown(electronApp, PORT), 15_000, 'view shown')
+  const devtool = devtoolPage(electronApp, PORT)!
+  await devtool.addInitScript(() => {
+    history.pushState = () => undefined
+  })
+  await devtool.evaluate(() => {
+    location.href = '/other?tab=logs#end'
+  })
+  await waitFor(() => devtool.url() === `${shown}#end`, 10_000, 'other page opened')
+
+  for (const reloadPage of [
+    async () => reload.click(),
+    async () => electronApp.evaluate(({ Menu }) => {
+      Menu.getApplicationMenu()?.items.flatMap(item => item.submenu?.items ?? []).find(item => item.label === 'Reload Tab')?.click()
+    })
+  ]) {
+    await devtool.evaluate(() => Object.assign(window, { beforeReload: true }))
+    await reloadPage()
+    await waitFor(async () => !await devtool.evaluate(() => 'beforeReload' in window).catch(() => true), 10_000, 'page loaded again')
+    expect(devtool.url()).toBe(shown)
+  }
+
+  await devtool.evaluate(() => {
+    location.href = '/missing'
+  })
+  await waitFor(async () => devtool.url().endsWith('/missing') && await devtool.evaluate(() => document.readyState === 'complete').catch(() => false), 10_000, 'missing page shown')
+  await devtool.evaluate(() => {
+    history.replaceState({}, '', '/missing-detail')
+  })
+  await waitFor(() => devtool.url().endsWith('/missing-detail'), 10_000, 'missing page moved within itself')
+  await devtool.evaluate(() => Object.assign(window, { beforeReload: true }))
+  await reload.click()
+  await waitFor(async () => !await devtool.evaluate(() => 'beforeReload' in window).catch(() => true), 10_000, 'page loaded again')
+  expect(devtool.url()).toBe(shown)
+})
+
 test('starts the history over when the page redirects itself while it loads', async () => {
   const root = `http://127.0.0.1:${REDIRECT_PORT}/`
   fakes.push(await startFakeDevtool(sandbox, REDIRECT_PORT, 'redirecting', 'Redirecting Devtool', { url: `${root}client-redirect` }))
@@ -114,6 +158,7 @@ test('starts the history over when the page redirects itself while it loads', as
   })
   await devtool.locator('#local').click()
   await expect(back).toBeEnabled()
+  await devtool.evaluate(() => history.replaceState({}, '', '/client-redirect'))
 
   const key = await strip.getByRole('tab').first().getAttribute('data-tab')
   await page.evaluate(tab => (window as unknown as { desktop: DesktopApi }).desktop.reloadTab(tab), key ?? '')
